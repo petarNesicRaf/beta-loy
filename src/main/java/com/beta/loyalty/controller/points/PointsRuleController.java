@@ -12,13 +12,16 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+// Owner-only: points earning rule management.
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/staff")
+@RequestMapping("/api/venue")
+@PreAuthorize("hasRole('OWNER')")
 @Tag(name = "Points Rules", description = "Points earning rule management per venue")
 public class PointsRuleController {
     private final PointsRuleService pointsRuleService;

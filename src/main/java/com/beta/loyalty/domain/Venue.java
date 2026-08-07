@@ -1,6 +1,7 @@
 package com.beta.loyalty.domain;
 
 import com.beta.loyalty.domain.BaseEntity;
+import com.beta.loyalty.domain.enums.GeoSource;
 import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.domain.enums.VenueType;
 import com.beta.loyalty.domain.PointsRule;
@@ -41,6 +42,17 @@ public class Venue extends BaseEntity {
 
     @Column(length = 80)
     String timezone;
+
+    // Null until geocoding succeeds (or an explicit pin is set) - address alone isn't enough for map/distance features.
+    Double latitude;
+
+    Double longitude;
+
+    // Whether latitude/longitude came from auto-geocoding the address or were set explicitly (e.g. a dragged pin).
+    // Prevents address-only edits from silently clobbering a manually corrected pin.
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    GeoSource geoSource;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)

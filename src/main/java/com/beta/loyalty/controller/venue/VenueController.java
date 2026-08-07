@@ -1,7 +1,6 @@
 package com.beta.loyalty.controller.venue;
 
 import com.beta.loyalty.domain.enums.RedemptionStatus;
-import com.beta.loyalty.dto.receipt.ReceiptResponse;
 import com.beta.loyalty.dto.redemption.RedemptionRequestDto;
 import com.beta.loyalty.dto.venue.AssignStaffRequest;
 import com.beta.loyalty.dto.venue.StaffVenueResponse;
@@ -11,7 +10,6 @@ import com.beta.loyalty.dto.venue.VenueAssignmentResponse;
 import com.beta.loyalty.dto.venue.VenueCreateRequest;
 import com.beta.loyalty.security.AuthPrincipal;
 import com.beta.loyalty.security.CurrentUser;
-import com.beta.loyalty.service.receipt.StaffReceiptService;
 import com.beta.loyalty.service.redemption.StaffRedemptionService;
 import com.beta.loyalty.service.venue.StaffVenueService;
 import com.beta.loyalty.service.venue.VenueAssignmentService;
@@ -23,6 +21,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -30,15 +29,18 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+// Owner-only: venue CRUD, staff-venue assignment management, redemption history/analytics.
+// Staff's own view of a venue is limited to what StaffReceiptController/StaffRedemptionController
+// expose under /api/staff/**.
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/staff/venues")
-@Tag(name = "Staff Venues", description = "Venue management for staff")
-public class StaffVenueController {
+@RequestMapping("/api/venue/venues")
+@PreAuthorize("hasRole('OWNER')")
+@Tag(name = "Venue Management", description = "Venue CRUD, staff assignment, and redemption history for owners")
+public class VenueController {
     private final StaffVenueService staffVenueService;
     private final VenueAssignmentService venueAssignmentService;
     private final StaffRedemptionService staffRedemptionService;
-    private final StaffReceiptService staffReceiptService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -73,6 +75,14 @@ public class StaffVenueController {
         return staffVenueService.updateVenueStatus(p.userId(), p.tenantId(), id, req);
     }
 
+    // Re-runs geocoding from the venue's current address (overrides any manual pin).
+    // Useful to retry after a failed auto-geocode, or to discard a bad manual pin.
+    @PostMapping("/{id}/geocode")
+    public StaffVenueResponse regeocodeVenue(@PathVariable UUID id) {
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+        return staffVenueService.regeocodeVenue(p.userId(), p.tenantId(), id);
+    }
+
     // --- Image ---
 
     @PostMapping(value = "/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -90,6 +100,9 @@ public class StaffVenueController {
     }
 
     // --- Assignments ---
+    // Primary staff provisioning (create account + first venue binding) lives under
+    // /api/venue/staff (VenueStaffController). These cover binding an *existing* staff
+    // account to additional venues, or unbinding one.
 
     @PostMapping("/{venueId}/assignments")
     @ResponseStatus(HttpStatus.CREATED)
@@ -110,16 +123,6 @@ public class StaffVenueController {
             @PathVariable UUID venueId,
             @PathVariable UUID staffId) {
         venueAssignmentService.removeAssignment(currentTenantId(), venueId, staffId);
-    }
-
-    // --- Receipts ---
-
-    @GetMapping("/{venueId}/receipts")
-    public Page<ReceiptResponse> listReceipts(
-            @PathVariable UUID venueId,
-            Pageable pageable) {
-        AuthPrincipal p = CurrentUser.requirePrincipal();
-        return staffReceiptService.listReceipts(p.userId(), p.tenantId(), venueId, pageable);
     }
 
     // --- Redemption history ---

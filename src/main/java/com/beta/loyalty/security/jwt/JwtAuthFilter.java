@@ -46,11 +46,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             List<String> roles = claims.get("roles", List.class);
 
             String tenantIdStr = claims.get("tenantId", String.class);
+            String venueIdStr = claims.get("venueId", String.class);
 
             AuthPrincipal principal = new AuthPrincipal(
                     UUID.fromString(sub),
                     UserType.valueOf(typ),
-                    tenantIdStr == null ? null : UUID.fromString(tenantIdStr)
+                    tenantIdStr == null ? null : UUID.fromString(tenantIdStr),
+                    venueIdStr == null ? null : UUID.fromString(venueIdStr)
             );
 
             var authorities = roles.stream().map(SimpleGrantedAuthority::new).toList();

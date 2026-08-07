@@ -5,6 +5,8 @@ import com.beta.loyalty.domain.Customer;
 import com.beta.loyalty.domain.Role;
 import com.beta.loyalty.domain.StaffUser;
 import com.beta.loyalty.domain.Tenant;
+import com.beta.loyalty.domain.Venue;
+import com.beta.loyalty.domain.VenueStaffAssignment;
 import com.beta.loyalty.domain.enums.CustomerStatus;
 import com.beta.loyalty.domain.enums.StaffStatus;
 import com.beta.loyalty.dto.auth.LoginRequest;
@@ -13,6 +15,7 @@ import com.beta.loyalty.repository.auth.CustomerAuthRepository;
 import com.beta.loyalty.domain.RefreshToken;
 import com.beta.loyalty.repository.auth.CustomerIdentityRepository;
 import com.beta.loyalty.repository.auth.StaffAuthRepository;
+import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
 import com.beta.loyalty.security.UserType;
 import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
 import com.beta.loyalty.security.jwt.JwtProperties;
@@ -25,6 +28,7 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +43,7 @@ public class AuthSteps {
 
     private CustomerAuthRepository customerRepo;
     private StaffAuthRepository staffRepo;
+    private VenueStaffAssignmentRepository venueStaffAssignmentRepository;
     private PasswordEncoder passwordEncoder;
     private JwtService jwtService;
     private JwtProperties jwtProps;
@@ -66,9 +71,11 @@ public class AuthSteps {
 
         RefreshToken mockRt = new RefreshToken();
         mockRt.setToken(UUID.randomUUID());
-        when(refreshTokenService.create(any(), any(UserType.class), any(), any())).thenReturn(mockRt);
+        when(refreshTokenService.create(any(), any(UserType.class), any(), any(), any())).thenReturn(mockRt);
 
-        authService = new AuthService(customerRepo, staffRepo, passwordEncoder,
+        venueStaffAssignmentRepository = mock(VenueStaffAssignmentRepository.class);
+
+        authService = new AuthService(customerRepo, staffRepo, venueStaffAssignmentRepository, passwordEncoder,
                 jwtService, jwtProps, customerIdentityRepo, googleVerifier, refreshTokenService);
 
         tokenResponse = null;
@@ -131,6 +138,17 @@ public class AuthSteps {
         when(staffRepo.findByEmailIgnoreCase(email)).thenReturn(Optional.of(staff));
         when(passwordEncoder.matches(any(String.class), any(String.class))).thenReturn(false);
         when(passwordEncoder.matches(eq("secret"), eq("hashed-secret"))).thenReturn(true);
+
+        // This "STAFF"-named role isn't OWNER, so issueStaffToken() resolves a venue -
+        // give it exactly one active assignment (the invariant a real provisioned account holds).
+        Venue venue = new Venue();
+        venue.setId(UUID.randomUUID());
+        VenueStaffAssignment assignment = new VenueStaffAssignment();
+        assignment.setVenue(venue);
+        assignment.setStaffUser(staff);
+        assignment.setActive(true);
+        when(venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(staff.getId()))
+                .thenReturn(List.of(assignment));
     }
 
     @When("the staff user logs in with email {string} and password {string}")

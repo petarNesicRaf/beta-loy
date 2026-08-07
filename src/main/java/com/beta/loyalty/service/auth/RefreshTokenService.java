@@ -26,12 +26,13 @@ public class RefreshTokenService {
     private final JwtProperties jwtProps;
 
     @Transactional
-    public RefreshToken create(UUID userId, UserType userType, UUID tenantId, List<String> roles) {
+    public RefreshToken create(UUID userId, UserType userType, UUID tenantId, UUID venueId, List<String> roles) {
         RefreshToken rt = new RefreshToken();
         rt.setToken(UUID.randomUUID());
         rt.setUserId(userId);
         rt.setUserType(userType);
         rt.setTenantId(tenantId);
+        rt.setVenueId(venueId);
         rt.setRoles(String.join(",", roles));
         rt.setExpiresAt(OffsetDateTime.now().plusSeconds(jwtProps.refreshTokenSeconds()));
         rt.setRevoked(false);
@@ -63,10 +64,10 @@ public class RefreshTokenService {
 
         // Issue a fresh refresh token
         List<String> roles = Arrays.asList(rt.getRoles().split(","));
-        RefreshToken newRt = create(rt.getUserId(), rt.getUserType(), rt.getTenantId(), roles);
+        RefreshToken newRt = create(rt.getUserId(), rt.getUserType(), rt.getTenantId(), rt.getVenueId(), roles);
 
         // Issue a new access token
-        AuthPrincipal principal = new AuthPrincipal(rt.getUserId(), rt.getUserType(), rt.getTenantId());
+        AuthPrincipal principal = new AuthPrincipal(rt.getUserId(), rt.getUserType(), rt.getTenantId(), rt.getVenueId());
         String accessToken = jwtService.mintAccessToken(principal, roles);
 
         return new TokenResponse(
@@ -76,6 +77,7 @@ public class RefreshTokenService {
                 rt.getUserId(),
                 rt.getUserType().name(),
                 rt.getTenantId(),
+                rt.getVenueId(),
                 roles,
                 newRt.getToken().toString(),
                 jwtProps.refreshTokenSeconds()

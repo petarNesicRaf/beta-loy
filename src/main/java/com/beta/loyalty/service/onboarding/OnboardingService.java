@@ -10,11 +10,14 @@ import com.beta.loyalty.repository.staff.StaffUserRepository;
 import com.beta.loyalty.repository.tenant.TenantRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.service.geocoding.GeoPoint;
+import com.beta.loyalty.service.geocoding.GeocodingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -27,6 +30,7 @@ public class OnboardingService {
     private final VenueRepository venueRepository;
     private final VenueStaffAssignmentRepository assignmentRepository;
     private final PasswordEncoder passwordEncoder;
+    private final GeocodingService geocodingService;
 
     @Transactional
     public OnboardingResponse register(OnboardingRequest req) {
@@ -68,6 +72,20 @@ public class OnboardingService {
         venue.setTimezone(vi.timezone());
         venue.setStatus(VenueStatus.ACTIVE);
         venue.setType(vi.type() != null ? vi.type() : VenueType.DEFAULT);
+
+        if (vi.latitude() != null && vi.longitude() != null) {
+            venue.setLatitude(vi.latitude());
+            venue.setLongitude(vi.longitude());
+            venue.setGeoSource(GeoSource.MANUAL);
+        } else {
+            Optional<GeoPoint> point = geocodingService.geocode(vi.address(), vi.city(), venue.getCountry());
+            if (point.isPresent()) {
+                venue.setLatitude(point.get().latitude());
+                venue.setLongitude(point.get().longitude());
+                venue.setGeoSource(GeoSource.AUTO);
+            }
+        }
+
         venue = venueRepository.save(venue);
 
         // 5. Assign owner to venue

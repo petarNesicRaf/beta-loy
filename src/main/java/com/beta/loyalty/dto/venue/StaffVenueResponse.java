@@ -1,6 +1,7 @@
 package com.beta.loyalty.dto.venue;
 
 import com.beta.loyalty.domain.Venue;
+import com.beta.loyalty.domain.enums.GeoSource;
 import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.domain.enums.VenueType;
 import com.beta.loyalty.service.storage.ImageUrlResolver;
@@ -18,7 +19,10 @@ public record StaffVenueResponse(
         String timezone,
         VenueStatus status,
         VenueType type,
-        String imageUrl
+        String imageUrl,
+        Double latitude,
+        Double longitude,
+        GeoSource geoSource
 ) {
     public static StaffVenueResponse from(Venue v) {
         return new StaffVenueResponse(
@@ -32,7 +36,10 @@ public record StaffVenueResponse(
                 v.getTimezone(),
                 v.getStatus(),
                 v.getType(),
-                ImageUrlResolver.resolve(v.getImagePath())
+                ImageUrlResolver.resolve(v.getImagePath()),
+                v.getLatitude(),
+                v.getLongitude(),
+                v.getGeoSource()
         );
     }
 }

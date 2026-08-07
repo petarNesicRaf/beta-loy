@@ -14,7 +14,9 @@ public record VenueDetailsWithRewardResponse(
         String city,
         long pointBalance,
         List<RewardPublicResponse> rewards,
-        String imageUrl
+        String imageUrl,
+        Double latitude,
+        Double longitude
 ){
     public static VenueDetailsWithRewardResponse from(Venue venue,List<RewardPublicResponse> rewards, long points){
         return new VenueDetailsWithRewardResponse(
@@ -24,7 +26,9 @@ public record VenueDetailsWithRewardResponse(
                 venue.getCity(),
                 points,
                 rewards,
-                ImageUrlResolver.resolve(venue.getImagePath())
+                ImageUrlResolver.resolve(venue.getImagePath()),
+                venue.getLatitude(),
+                venue.getLongitude()
         );
     }
 }

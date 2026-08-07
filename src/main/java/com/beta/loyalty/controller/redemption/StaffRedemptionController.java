@@ -9,14 +9,20 @@ import com.beta.loyalty.service.redemption.StaffRedemptionService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
 
+// Staff-shared area: hasRole('STAFF') - owners pass automatically via the ROLE_OWNER > ROLE_STAFF
+// hierarchy (SecurityConfig). This is not the /decide + /receipts-only pair from the spec's literal
+// two endpoints - pending/fulfill were kept staff-reachable too since a cashier needs to see what's
+// pending and mark it handed over, not just decide blind.
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/staff/redemptions")
+@RequestMapping("/api/staff/redemptions")
+@PreAuthorize("hasRole('STAFF')")
 @Tag(
         name = "Staff Redemption ",
         description = "Ovo je staff strana aplikacije, kada pristigne zahtev za dobijanje nagrade. Ovde staff ima metode" +
@@ -26,7 +32,6 @@ public class StaffRedemptionController {
     private final RedemptionDecisionService decisionService;
     private final RedemptionFulfillmentService fulfillmentService;
     private final StaffRedemptionService staffRedemptionService;
-
 
     @PostMapping("/{id}/decide")
     public RedemptionRequestDto decide(
@@ -46,9 +51,9 @@ public class StaffRedemptionController {
         return fulfillmentService.fulfill(curr, id);
     }
 
-    @GetMapping("/{venueId}/redemptions/pending")
+    @GetMapping("/pending")
     public List<RedemptionRequestDto> pending(
-            @PathVariable UUID venueId
+            @RequestParam UUID venueId
     ) {
         UUID curr = CurrentUser.principal().get().userId();
 

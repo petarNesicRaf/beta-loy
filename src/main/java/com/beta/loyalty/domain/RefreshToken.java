@@ -27,6 +27,9 @@ public class RefreshToken extends BaseEntity {
     @Column(columnDefinition = "uuid")
     UUID tenantId;
 
+    @Column(columnDefinition = "uuid")
+    UUID venueId;
+
     // comma-separated roles, e.g. "ROLE_CUSTOMER" or "ROLE_STAFF,ROLE_OWNER"
     @Column(nullable = false, length = 500)
     String roles;

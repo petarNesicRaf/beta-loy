@@ -7,6 +7,10 @@ import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler;
+import org.springframework.security.access.expression.method.MethodSecurityExpressionHandler;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
@@ -22,6 +26,26 @@ public class SecurityConfig {
     @Bean
     public JwtService jwtService(JwtProperties props) {
         return new JwtService(props);
+    }
+
+    // OWNER inherits every permission STAFF has. Endpoints stay annotated with the narrowest
+    // role (hasRole('STAFF')) and owners pass automatically - this hierarchy is what makes that work.
+    // Beans are static: RoleHierarchy/MethodSecurityExpressionHandler must be available very early
+    // in the context lifecycle (method-security AOP infra initializes before normal beans), and a
+    // static @Bean method sidesteps the enclosing @Configuration class needing full initialization
+    // first (see Spring Security's role-hierarchy + method-security docs).
+    @Bean
+    public static RoleHierarchy roleHierarchy() {
+        return RoleHierarchyImpl.withDefaultRolePrefix()
+                .role("OWNER").implies("STAFF")
+                .build();
+    }
+
+    @Bean
+    public static MethodSecurityExpressionHandler methodSecurityExpressionHandler(RoleHierarchy roleHierarchy) {
+        DefaultMethodSecurityExpressionHandler handler = new DefaultMethodSecurityExpressionHandler();
+        handler.setRoleHierarchy(roleHierarchy);
+        return handler;
     }
 
     @Bean
@@ -41,7 +65,14 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.FORWARD, DispatcherType.ERROR).permitAll()//za swagger
-                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        // Credential-verification endpoints only - /api/v1/auth/me is deliberately
+                        // NOT here, it requires an authenticated principal (falls through to
+                        // anyRequest().authenticated() below).
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/auth/register", "/api/v1/auth/login",
+                                "/api/v1/auth/customer/login", "/api/v1/auth/staff/login",
+                                "/api/v1/auth/google", "/api/v1/auth/refresh"
+                        ).permitAll()
                         .requestMatchers("/api/v1/onboarding/**").hasRole("PLATFORM_ADMIN")
                         .requestMatchers("/v3/api-docs/**").permitAll()
                         .requestMatchers("/swagger-ui.html").permitAll()
@@ -51,7 +82,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/venues/**").permitAll()
                         // main app routes:
                         .requestMatchers("/api/v1/customer/**").hasRole("CUSTOMER")
-                        .requestMatchers("/api/v1/staff/**").hasRole("STAFF")
+                        // /api/staff/** and /api/venue/** are namespacing only, not the security boundary -
+                        // the real gate is @PreAuthorize(hasRole('STAFF')/hasRole('OWNER')) on each endpoint,
+                        // so both prefixes just require *some* authenticated principal here.
+                        .requestMatchers("/api/staff/**", "/api/venue/**").authenticated()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)

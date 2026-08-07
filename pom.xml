@@ -40,6 +40,13 @@
 			<artifactId>spring-boot-starter-web</artifactId>
 		</dependency>
 
+		<!-- RestClient autoconfiguration (RestClient.Builder bean) - Spring Boot 4 modularized this
+		     out of spring-boot-starter-web, so it needs to be pulled in explicitly. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-restclient</artifactId>
+		</dependency>
+
 		<!-- Spring Data JPA -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -160,6 +167,14 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+
+		<!-- MockMvc test autoconfiguration (@AutoConfigureMockMvc) - Spring Boot 4 moved this out of
+		     spring-boot-test-autoconfigure into its own module, so it needs to be pulled in explicitly. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-webmvc-test</artifactId>
 			<scope>test</scope>
 		</dependency>
 

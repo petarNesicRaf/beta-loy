@@ -13,7 +13,9 @@ public record VenuePublicResponse(
         String city,
         String country,
         String type,
-        String imageUrl
+        String imageUrl,
+        Double latitude,
+        Double longitude
 ) {
     public static VenuePublicResponse from(Venue v){
         return new VenuePublicResponse(
@@ -23,7 +25,9 @@ public record VenuePublicResponse(
                 v.getCity(),
                 v.getCountry(),
                 String.valueOf(v.getType()),
-                ImageUrlResolver.resolve(v.getImagePath())
+                ImageUrlResolver.resolve(v.getImagePath()),
+                v.getLatitude(),
+                v.getLongitude()
         );
     }
 }

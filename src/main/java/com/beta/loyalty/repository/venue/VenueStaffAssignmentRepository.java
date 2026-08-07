@@ -10,5 +10,6 @@ import java.util.UUID;
 public interface VenueStaffAssignmentRepository extends JpaRepository<VenueStaffAssignment, UUID> {
     boolean existsByStaffUserIdAndVenueIdAndActiveTrue(UUID staffUserId, UUID venueId);
     List<VenueStaffAssignment> findAllByVenueId(UUID venueId);
+    List<VenueStaffAssignment> findAllByStaffUserIdAndActiveTrue(UUID staffUserId);
     Optional<VenueStaffAssignment> findByVenueIdAndStaffUserId(UUID venueId, UUID staffUserId);
 }

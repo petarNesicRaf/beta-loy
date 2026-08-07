@@ -10,6 +10,7 @@ public record TokenResponse(
         UUID userId,
         String userType,
         UUID tenantId,
+        UUID venueId,
         List<String> roles,
         String refreshToken,
         long refreshExpiresInSeconds

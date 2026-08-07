@@ -1,62 +1,66 @@
 package com.beta.loyalty.controller.staff;
 
-import com.beta.loyalty.dto.staff.InviteStaffRequest;
+import com.beta.loyalty.dto.staff.CreateStaffRequest;
 import com.beta.loyalty.dto.staff.StaffMemberResponse;
 import com.beta.loyalty.dto.staff.UpdateStaffRolesRequest;
 import com.beta.loyalty.dto.staff.UpdateStaffStatusRequest;
 import com.beta.loyalty.security.CurrentUser;
-import com.beta.loyalty.service.staff.StaffMemberService;
+import com.beta.loyalty.service.staff.VenueStaffService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+// Owner-only: provisioning and management of staff accounts. Staff are individual logins
+// (own userId, own audit trail) bound to a venue at creation - not a shared venue login.
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/staff/members")
-@Tag(name = "Staff Members", description = "Staff member management within a tenant")
-public class StaffMemberController {
-    private final StaffMemberService staffMemberService;
+@RequestMapping("/api/venue/staff")
+@PreAuthorize("hasRole('OWNER')")
+@Tag(name = "Venue Staff", description = "Staff account provisioning and management within a tenant")
+public class VenueStaffController {
+    private final VenueStaffService venueStaffService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public StaffMemberResponse invite(@Valid @RequestBody InviteStaffRequest req) {
-        return staffMemberService.invite(currentTenantId(), req);
+    public StaffMemberResponse create(@Valid @RequestBody CreateStaffRequest req) {
+        return venueStaffService.createStaff(currentTenantId(), req);
     }
 
     @GetMapping
     public Page<StaffMemberResponse> listMembers(Pageable pageable) {
-        return staffMemberService.listMembers(currentTenantId(), pageable);
+        return venueStaffService.listMembers(currentTenantId(), pageable);
     }
 
     @GetMapping("/{id}")
     public StaffMemberResponse getMember(@PathVariable UUID id) {
-        return staffMemberService.getMember(currentTenantId(), id);
+        return venueStaffService.getMember(currentTenantId(), id);
     }
 
     @PatchMapping("/{id}/status")
     public StaffMemberResponse updateStatus(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateStaffStatusRequest req) {
-        return staffMemberService.updateStatus(currentTenantId(), id, req);
+        return venueStaffService.updateStatus(currentTenantId(), id, req);
     }
 
     @PutMapping("/{id}/roles")
     public StaffMemberResponse updateRoles(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateStaffRolesRequest req) {
-        return staffMemberService.updateRoles(currentTenantId(), id, req);
+        return venueStaffService.updateRoles(currentTenantId(), id, req);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteMember(@PathVariable UUID id) {
-        staffMemberService.deleteMember(currentTenantId(), id);
+        venueStaffService.deleteMember(currentTenantId(), id);
     }
 
     private UUID currentTenantId() {

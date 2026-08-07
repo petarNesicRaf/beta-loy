@@ -10,6 +10,7 @@ import com.beta.loyalty.domain.enums.ReceiptClaimStatus;
 import com.beta.loyalty.dto.receipt.ReceiptClaimRequest;
 import com.beta.loyalty.dto.receipt.ReceiptClaimResponse;
 import com.beta.loyalty.repository.auth.CustomerAuthRepository;
+import com.beta.loyalty.repository.points.PointsRuleRepository;
 import com.beta.loyalty.repository.receipt.ReceiptClaimRepository;
 import com.beta.loyalty.repository.receipt.ReceiptRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
@@ -43,6 +44,7 @@ public class ReceiptClaimSteps {
     private CustomerAuthRepository customerAuthRepository;
     private VenueRepository venueRepository;
     private PointsService pointsService;
+    private PointsRuleRepository pointsRuleRepository;
     private ReceiptClaimService receiptClaimService;
 
     private final UUID venueId = UUID.fromString("22222222-2222-2222-2222-222222222222");
@@ -56,9 +58,10 @@ public class ReceiptClaimSteps {
         customerAuthRepository = mock(CustomerAuthRepository.class);
         venueRepository = mock(VenueRepository.class);
         pointsService = mock(PointsService.class);
+        pointsRuleRepository = mock(PointsRuleRepository.class);
 
         receiptClaimService = new ReceiptClaimService(receiptRepository, claimRepository,
-                customerAuthRepository, venueRepository, pointsService);
+                customerAuthRepository, venueRepository, pointsService, pointsRuleRepository);
 
         customerId = null;
         claimResponse = null;
@@ -72,7 +75,7 @@ public class ReceiptClaimSteps {
     @Given("an authenticated customer with id {string}")
     public void anAuthenticatedCustomerWithId(String customerIdStr) {
         customerId = UUID.fromString(customerIdStr);
-        AuthPrincipal principal = new AuthPrincipal(customerId, UserType.CUSTOMER, null);
+        AuthPrincipal principal = new AuthPrincipal(customerId, UserType.CUSTOMER, null, null);
         var auth = new UsernamePasswordAuthenticationToken(principal, null, List.of());
         SecurityContextHolder.getContext().setAuthentication(auth);
 

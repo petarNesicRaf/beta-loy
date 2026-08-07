@@ -1,13 +1,18 @@
 package com.beta.loyalty.service.auth;
 
+import com.beta.loyalty.exception.ConflictException;
 import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.security.AuthPrincipal;
+import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.security.UserType;
+import com.beta.loyalty.dto.auth.AuthMeResponse;
 import com.beta.loyalty.dto.auth.LoginRequest;
+import com.beta.loyalty.dto.auth.RegisterRequest;
 import com.beta.loyalty.dto.auth.TokenResponse;
 import com.beta.loyalty.security.jwt.JwtService;
 import com.beta.loyalty.repository.auth.CustomerAuthRepository;
 import com.beta.loyalty.repository.auth.StaffAuthRepository;
+import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
 import com.beta.loyalty.security.OauthProvider;
 import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
 import com.beta.loyalty.dto.auth.GoogleLoginRequest;
@@ -22,8 +27,13 @@ import com.beta.loyalty.domain.StaffUser;
 import lombok.AllArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 
 @AllArgsConstructor
@@ -31,12 +41,87 @@ import java.util.List;
 public class AuthService {
     private final CustomerAuthRepository customerRepo;
     private final StaffAuthRepository staffRepo;
+    private final VenueStaffAssignmentRepository venueStaffAssignmentRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final JwtProperties jwtProps;
     private final CustomerIdentityRepository customerIdentityRepository;
     private final GoogleIdTokenVerifierService googleIdTokenVerifierService;
     private final RefreshTokenService refreshTokenService;
+
+    // --- Customer self-signup ---
+
+    // Open, unauthenticated. There is no role/tenant/venue input anywhere on RegisterRequest,
+    // so this can only ever produce a ROLE_CUSTOMER account - staff are provisioned exclusively
+    // by an owner via POST /api/venue/staff (VenueStaffService).
+    @Transactional
+    public TokenResponse register(RegisterRequest req) {
+        if (customerRepo.existsByEmailIgnoreCase(req.email())) {
+            throw new ConflictException("Email already in use");
+        }
+        if (customerRepo.existsByUsernameIgnoreCase(req.username())) {
+            throw new ConflictException("Username already in use");
+        }
+
+        Customer customer = new Customer();
+        customer.setEmail(req.email());
+        customer.setUsername(req.username());
+        customer.setPasswordHash(passwordEncoder.encode(req.password()));
+        customer.setStatus(CustomerStatus.ACTIVE);
+        customer = customerRepo.save(customer);
+
+        return issueCustomerToken(customer);
+    }
+
+    // --- Unified classic login: same endpoint for customers AND staff/owners.
+    // The caller never declares a role - we resolve it from provisioning records. A staff
+    // account shadows a customer account sharing the same email (an owner-provisioned work
+    // login always takes priority over a coincidentally-matching personal signup).
+
+    public TokenResponse login(LoginRequest req) {
+        if (looksLikeEmail(req.identifier())) {
+            Optional<StaffUser> staffMatch = staffRepo.findByEmailIgnoreCase(req.identifier());
+            if (staffMatch.isPresent()) {
+                StaffUser staff = staffMatch.get();
+                if (staff.getStatus() == StaffStatus.DISABLED) {
+                    throw new UnauthorizedException("Staff user is disabled");
+                }
+                if (!passwordEncoder.matches(req.password(), staff.getPasswordHash())) {
+                    throw new UnauthorizedException("Invalid credentials");
+                }
+                return issueStaffToken(staff);
+            }
+        }
+
+        Customer customer = findCustomerByIdentifier(req.identifier());
+        if (customer.getStatus() == CustomerStatus.DISABLED) {
+            throw new UnauthorizedException("Customer is disabled");
+        }
+        if (!passwordEncoder.matches(req.password(), customer.getPasswordHash())) {
+            throw new UnauthorizedException("Invalid credentials");
+        }
+        return issueCustomerToken(customer);
+    }
+
+    // --- "Who am I" - client convenience only, not a security boundary (see AuthMeResponse). ---
+
+    @Transactional(readOnly = true)
+    public AuthMeResponse me() {
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+
+        if (p.userType() == UserType.CUSTOMER) {
+            Customer c = customerRepo.findById(p.userId())
+                    .orElseThrow(() -> new NotFoundException("Customer not found"));
+            return new AuthMeResponse(c.getId(), "CUSTOMER", null, null, c.getEmail(), c.getDisplayName());
+        }
+
+        StaffUser staff = staffRepo.findById(p.userId())
+                .orElseThrow(() -> new NotFoundException("Staff not found"));
+        String role = CurrentUser.hasRole("OWNER") ? "OWNER" : "STAFF";
+        return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), staff.getEmail(), null);
+    }
+
+    // --- Existing split endpoints (kept for backward compatibility) ---
 
     public TokenResponse customerGoogleLogin(GoogleLoginRequest req){
         var oidc = googleIdTokenVerifierService.verify(req.idToken());
@@ -76,23 +161,7 @@ public class AuthService {
             throw new UnauthorizedException("Customer is disabled");
         }
 
-        var principal = new AuthPrincipal(customer.getId(), UserType.CUSTOMER, null);
-        var roles = List.of("ROLE_CUSTOMER");
-        String token = jwtService.mintAccessToken(principal, roles);
-        var rt = refreshTokenService.create(customer.getId(), UserType.CUSTOMER, null, roles);
-
-        return new TokenResponse(
-                token,
-                "Bearer",
-                jwtProps.accessTokenSeconds(),
-                customer.getId(),
-                com.beta.loyalty.security.UserType.CUSTOMER.name(),
-                null,
-                roles,
-                rt.getToken().toString(),
-                jwtProps.refreshTokenSeconds()
-        );
-
+        return issueCustomerToken(customer);
     }
 
     public TokenResponse customerLogin(LoginRequest req) {
@@ -103,23 +172,7 @@ public class AuthService {
         if (!passwordEncoder.matches(req.password(), customer.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
         }
-
-        var principal = new AuthPrincipal(customer.getId(), UserType.CUSTOMER, null);
-        var roles = List.of("ROLE_CUSTOMER");
-        String token = jwtService.mintAccessToken(principal, roles);
-        var rt = refreshTokenService.create(customer.getId(), UserType.CUSTOMER, null, roles);
-
-        return new TokenResponse(
-                token,
-                "Bearer",
-                jwtProps.accessTokenSeconds(),
-                customer.getId(),
-                UserType.CUSTOMER.name(),
-                null,
-                roles,
-                rt.getToken().toString(),
-                jwtProps.refreshTokenSeconds()
-        );
+        return issueCustomerToken(customer);
     }
 
     public TokenResponse staffLogin(LoginRequest req) {
@@ -130,22 +183,49 @@ public class AuthService {
         if (!passwordEncoder.matches(req.password(), staff.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
         }
+        return issueStaffToken(staff);
+    }
 
-        // Map your Role entities to ROLE_* strings.
-        // If staff.roles contains "OWNER", "MANAGER", etc, we still also include ROLE_STAFF.
-        List<String> roles = staff.getRoles().stream()
-                .map(r -> "ROLE_" + r.getName().toUpperCase())
-                .distinct()
-                .toList();
+    // --- Role-resolution + JWT issuance, decoupled from credential verification ---
+    // Callers above prove identity (password check / Google ID token verify / freshly
+    // registered); these two methods take an already-trusted Customer/StaffUser and turn it
+    // into a token. A future social-login path (Google/Apple for staff, or additional
+    // customer providers) plugs in by reusing these unchanged - it only needs to hand over a
+    // verified Customer/StaffUser.
 
-        // Ensure base role
-        if (roles.stream().noneMatch(r -> r.equals("ROLE_STAFF"))) {
-            roles = concat(roles, "ROLE_STAFF");
-        }
-
-        var principal = new AuthPrincipal(staff.getId(), UserType.STAFF, staff.getTenant().getId());
+    private TokenResponse issueCustomerToken(Customer customer) {
+        var principal = new AuthPrincipal(customer.getId(), UserType.CUSTOMER, null, null);
+        var roles = List.of("ROLE_CUSTOMER");
         String token = jwtService.mintAccessToken(principal, roles);
-        var rt = refreshTokenService.create(staff.getId(), UserType.STAFF, staff.getTenant().getId(), roles);
+        var rt = refreshTokenService.create(customer.getId(), UserType.CUSTOMER, null, null, roles);
+
+        return new TokenResponse(
+                token,
+                "Bearer",
+                jwtProps.accessTokenSeconds(),
+                customer.getId(),
+                UserType.CUSTOMER.name(),
+                null,
+                null,
+                roles,
+                rt.getToken().toString(),
+                jwtProps.refreshTokenSeconds()
+        );
+    }
+
+    private TokenResponse issueStaffToken(StaffUser staff) {
+        // Security-relevant roles are strictly binary: OWNER or STAFF. The Role catalogue
+        // (OWNER/MANAGER/CASHIER/...) still exists for descriptive/display purposes (see
+        // StaffMemberResponse), but authorization only ever cares whether this account has
+        // an OWNER role - RoleHierarchy (ROLE_OWNER > ROLE_STAFF) takes care of the rest.
+        boolean isOwner = staff.getRoles().stream()
+                .anyMatch(r -> "OWNER".equalsIgnoreCase(r.getName()));
+        List<String> roles = List.of(isOwner ? "ROLE_OWNER" : "ROLE_STAFF");
+        UUID venueId = resolveVenueId(staff, isOwner);
+
+        var principal = new AuthPrincipal(staff.getId(), UserType.STAFF, staff.getTenant().getId(), venueId);
+        String token = jwtService.mintAccessToken(principal, roles);
+        var rt = refreshTokenService.create(staff.getId(), UserType.STAFF, staff.getTenant().getId(), venueId, roles);
 
         return new TokenResponse(
                 token,
@@ -154,11 +234,36 @@ public class AuthService {
                 staff.getId(),
                 UserType.STAFF.name(),
                 staff.getTenant().getId(),
+                venueId,
                 roles,
                 rt.getToken().toString(),
                 jwtProps.refreshTokenSeconds()
         );
     }
+
+    // Owners act tenant-wide (VenueController/RewardsController/etc. all scope by tenantId,
+    // not venueId), so they get no venue claim. A rank-and-file staff member is provisioned
+    // against exactly one venue (VenueStaffService.createStaff) - if that invariant has since
+    // been violated (owner manually assigned them to a second venue) or never held (an
+    // assignment was deactivated with nothing to replace it), login fails loudly instead of
+    // silently guessing which venue to scope them to.
+    private UUID resolveVenueId(StaffUser staff, boolean isOwner) {
+        if (isOwner) return null;
+
+        Set<UUID> venueIds = venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(staff.getId())
+                .stream()
+                .map(a -> a.getVenue().getId())
+                .collect(Collectors.toSet());
+
+        if (venueIds.isEmpty()) {
+            throw new ConflictException("Staff account has no active venue assignment - contact your venue owner");
+        }
+        if (venueIds.size() > 1) {
+            throw new ConflictException("Staff account is assigned to multiple venues - contact your venue owner");
+        }
+        return venueIds.iterator().next();
+    }
+
     private Customer findCustomerByIdentifier(String identifier) {
         if (identifier == null || identifier.isBlank()) throw new UnauthorizedException("Invalid credentials");
 
@@ -174,10 +279,8 @@ public class AuthService {
         return staffRepo.findByEmailIgnoreCase(identifier).orElseThrow(() -> new NotFoundException("User not found"));
     }
 
-    private static List<String> concat(List<String> roles, String extra) {
-        var out = new java.util.ArrayList<>(roles);
-        out.add(extra);
-        return out;
+    private boolean looksLikeEmail(String identifier) {
+        return identifier != null && identifier.contains("@");
     }
 
 }

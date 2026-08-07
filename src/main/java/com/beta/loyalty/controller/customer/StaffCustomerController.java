@@ -10,13 +10,16 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+// Staff-shared area: hasRole('STAFF') - owners pass automatically via the role hierarchy.
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api/v1/staff/customers")
+@RequestMapping("/api/staff/customers")
+@PreAuthorize("hasRole('STAFF')")
 @Tag(name = "Staff - Customer Lookup", description = "Search customers and inspect their balance and redemption history")
 public class StaffCustomerController {
 

@@ -45,6 +45,9 @@ public class JwtService {
         if (principal.userType() == UserType.STAFF && principal.tenantId() != null) {
             builder.claim("tenantId", principal.tenantId().toString());
         }
+        if (principal.userType() == UserType.STAFF && principal.venueId() != null) {
+            builder.claim("venueId", principal.venueId().toString());
+        }
 
         return builder.signWith(key).compact();
     }
