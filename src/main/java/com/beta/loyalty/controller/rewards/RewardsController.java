@@ -12,7 +12,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -65,5 +67,19 @@ public class RewardsController {
     public void deleteReward(@PathVariable UUID id) {
         var p = CurrentUser.requirePrincipal();
         rewardService.deleteReward(p.userId(), p.tenantId(), id);
+    }
+
+    @PostMapping(value = "/rewards/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public RewardPublicResponse uploadImage(
+            @PathVariable UUID id,
+            @RequestParam("file") MultipartFile file) {
+        var p = CurrentUser.requirePrincipal();
+        return rewardService.uploadImage(p.userId(), p.tenantId(), id, file);
+    }
+
+    @DeleteMapping("/rewards/{id}/image")
+    public RewardPublicResponse removeImage(@PathVariable UUID id) {
+        var p = CurrentUser.requirePrincipal();
+        return rewardService.removeImage(p.userId(), p.tenantId(), id);
     }
 }

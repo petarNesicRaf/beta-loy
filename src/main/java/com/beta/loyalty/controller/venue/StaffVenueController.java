@@ -22,7 +22,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -69,6 +71,22 @@ public class StaffVenueController {
             @Valid @RequestBody UpdateVenueStatusRequest req) {
         AuthPrincipal p = CurrentUser.requirePrincipal();
         return staffVenueService.updateVenueStatus(p.userId(), p.tenantId(), id, req);
+    }
+
+    // --- Image ---
+
+    @PostMapping(value = "/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public StaffVenueResponse uploadImage(
+            @PathVariable UUID id,
+            @RequestParam("file") MultipartFile file) {
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+        return staffVenueService.uploadImage(p.userId(), p.tenantId(), id, file);
+    }
+
+    @DeleteMapping("/{id}/image")
+    public StaffVenueResponse removeImage(@PathVariable UUID id) {
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+        return staffVenueService.removeImage(p.userId(), p.tenantId(), id);
     }
 
     // --- Assignments ---

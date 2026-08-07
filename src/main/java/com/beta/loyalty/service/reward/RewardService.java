@@ -12,12 +12,15 @@ import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.repository.reward.RewardRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.security.CurrentUser;
+import com.beta.loyalty.service.storage.ImageStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -27,6 +30,7 @@ public class RewardService {
     private final RewardRepository rewardRepository;
     private final VenueRepository venueRepository;
     private final VenueStaffAssignmentRepository staffAssignmentRepository;
+    private final ImageStorageService imageStorageService;
 
     @CacheEvict(value = "venue-rewards", allEntries = true)
     @Transactional
@@ -105,6 +109,46 @@ public class RewardService {
         requireVenueAssignment(staffUserId, reward.getVenue().getId());
 
         reward.setStatus(RewardStatus.INACTIVE);
+    }
+
+    @CacheEvict(value = "venue-rewards", allEntries = true)
+    @Transactional
+    public RewardPublicResponse uploadImage(UUID staffUserId, UUID tenantId, UUID id, MultipartFile file) {
+        Reward reward = findForImageEdit(staffUserId, tenantId, id);
+
+        String oldPath = reward.getImagePath();
+        reward.setImagePath(imageStorageService.upload(file, "rewards/" + id));
+        if (oldPath != null) {
+            imageStorageService.delete(oldPath);
+        }
+
+        return RewardPublicResponse.from(reward);
+    }
+
+    @CacheEvict(value = "venue-rewards", allEntries = true)
+    @Transactional
+    public RewardPublicResponse removeImage(UUID staffUserId, UUID tenantId, UUID id) {
+        Reward reward = findForImageEdit(staffUserId, tenantId, id);
+
+        if (reward.getImagePath() != null) {
+            imageStorageService.delete(reward.getImagePath());
+            reward.setImagePath(null);
+        }
+
+        return RewardPublicResponse.from(reward);
+    }
+
+    // platform admins can manage images for any reward, regardless of tenant/assignment
+    private Reward findForImageEdit(UUID staffUserId, UUID tenantId, UUID id) {
+        if (CurrentUser.isPlatformAdmin()) {
+            return rewardRepository.findById(id)
+                    .orElseThrow(() -> new NotFoundException("Reward not found"));
+        }
+
+        Reward reward = rewardRepository.findByIdAndTenantId(id, tenantId)
+                .orElseThrow(() -> new NotFoundException("Reward not found"));
+        requireVenueAssignment(staffUserId, reward.getVenue().getId());
+        return reward;
     }
 
     private void requireVenueAssignment(UUID staffUserId, UUID venueId) {

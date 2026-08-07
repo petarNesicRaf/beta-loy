@@ -13,7 +13,8 @@ public record CustomerVenueEnrichedResponse(
         long pointsBalance,
         boolean isFavorite,
         int redeemableRewardsCount,
-        NextRewardSummary nextReward
+        NextRewardSummary nextReward,
+        String imageUrl
 ) {
     public record NextRewardSummary(
             UUID id,

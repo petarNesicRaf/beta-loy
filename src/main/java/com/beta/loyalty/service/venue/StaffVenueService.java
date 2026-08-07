@@ -11,12 +11,15 @@ import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.repository.tenant.TenantRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.security.CurrentUser;
+import com.beta.loyalty.service.storage.ImageStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -26,6 +29,7 @@ public class StaffVenueService {
     private final VenueRepository venueRepository;
     private final VenueStaffAssignmentRepository staffAssignmentRepository;
     private final TenantRepository tenantRepository;
+    private final ImageStorageService imageStorageService;
 
     @CacheEvict(value = "venues", allEntries = true)
     @Transactional
@@ -81,9 +85,48 @@ public class StaffVenueService {
         return StaffVenueResponse.from(venue);
     }
 
+    @CacheEvict(value = "venues", allEntries = true)
+    @Transactional
+    public StaffVenueResponse uploadImage(UUID staffUserId, UUID tenantId, UUID id, MultipartFile file) {
+        Venue venue = findForImageEdit(staffUserId, tenantId, id);
+
+        String oldPath = venue.getImagePath();
+        venue.setImagePath(imageStorageService.upload(file, "venues/" + id));
+        if (oldPath != null) {
+            imageStorageService.delete(oldPath);
+        }
+
+        return StaffVenueResponse.from(venue);
+    }
+
+    @CacheEvict(value = "venues", allEntries = true)
+    @Transactional
+    public StaffVenueResponse removeImage(UUID staffUserId, UUID tenantId, UUID id) {
+        Venue venue = findForImageEdit(staffUserId, tenantId, id);
+
+        if (venue.getImagePath() != null) {
+            imageStorageService.delete(venue.getImagePath());
+            venue.setImagePath(null);
+        }
+
+        return StaffVenueResponse.from(venue);
+    }
+
     private Venue findForTenant(UUID tenantId, UUID id) {
         return venueRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new NotFoundException("Venue not found"));
+    }
+
+    // platform admins can manage images for any venue, regardless of tenant/assignment
+    private Venue findForImageEdit(UUID staffUserId, UUID tenantId, UUID id) {
+        if (CurrentUser.isPlatformAdmin()) {
+            return venueRepository.findById(id)
+                    .orElseThrow(() -> new NotFoundException("Venue not found"));
+        }
+
+        Venue venue = findForTenant(tenantId, id);
+        requireVenueAssignment(staffUserId, id);
+        return venue;
     }
 
     private void requireVenueAssignment(UUID staffUserId, UUID venueId) {

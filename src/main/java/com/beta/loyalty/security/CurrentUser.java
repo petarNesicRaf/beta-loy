@@ -22,4 +22,15 @@ public final class CurrentUser {
     public static AuthPrincipal requirePrincipal() {
         return principal().orElseThrow(() -> new org.springframework.security.access.AccessDeniedException("Unauthenticated"));
     }
+
+    public static boolean hasRole(String role) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null) return false;
+        String target = role.startsWith("ROLE_") ? role : "ROLE_" + role;
+        return auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals(target));
+    }
+
+    public static boolean isPlatformAdmin() {
+        return hasRole("PLATFORM_ADMIN");
+    }
 }

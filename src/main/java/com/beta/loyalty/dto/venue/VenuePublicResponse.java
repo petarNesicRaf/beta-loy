@@ -2,6 +2,7 @@ package com.beta.loyalty.dto.venue;
 
 import com.beta.loyalty.domain.enums.VenueType;
 import com.beta.loyalty.domain.Venue;
+import com.beta.loyalty.service.storage.ImageUrlResolver;
 
 import java.util.UUID;
 
@@ -11,7 +12,8 @@ public record VenuePublicResponse(
         String address,
         String city,
         String country,
-        String type
+        String type,
+        String imageUrl
 ) {
     public static VenuePublicResponse from(Venue v){
         return new VenuePublicResponse(
@@ -20,7 +22,8 @@ public record VenuePublicResponse(
                 v.getAddress(),
                 v.getCity(),
                 v.getCountry(),
-                String.valueOf(v.getType())
+                String.valueOf(v.getType()),
+                ImageUrlResolver.resolve(v.getImagePath())
         );
     }
 }

@@ -3,6 +3,7 @@ package com.beta.loyalty.dto.venue;
 import com.beta.loyalty.domain.Venue;
 import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.domain.enums.VenueType;
+import com.beta.loyalty.service.storage.ImageUrlResolver;
 
 import java.util.UUID;
 
@@ -16,7 +17,8 @@ public record StaffVenueResponse(
         String country,
         String timezone,
         VenueStatus status,
-        VenueType type
+        VenueType type,
+        String imageUrl
 ) {
     public static StaffVenueResponse from(Venue v) {
         return new StaffVenueResponse(
@@ -29,7 +31,8 @@ public record StaffVenueResponse(
                 v.getCountry(),
                 v.getTimezone(),
                 v.getStatus(),
-                v.getType()
+                v.getType(),
+                ImageUrlResolver.resolve(v.getImagePath())
         );
     }
 }

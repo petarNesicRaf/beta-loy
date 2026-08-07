@@ -3,6 +3,7 @@ package com.beta.loyalty.dto.reward;
 import com.beta.loyalty.domain.Reward;
 import com.beta.loyalty.domain.enums.RewardStatus;
 import com.beta.loyalty.domain.enums.RewardTier;
+import com.beta.loyalty.service.storage.ImageUrlResolver;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -18,7 +19,8 @@ public record RewardPublicResponse(
         OffsetDateTime validFrom,
         OffsetDateTime validTo,
         Integer stock,
-        RewardTier tier
+        RewardTier tier,
+        String imageUrl
 )
 {
     public static RewardPublicResponse from(Reward reward) {
@@ -33,7 +35,8 @@ public record RewardPublicResponse(
                 reward.getValidFrom(),
                 reward.getValidTo(),
                 reward.getStock(),
-                reward.getTier()
+                reward.getTier(),
+                ImageUrlResolver.resolve(reward.getImagePath())
         );
     }
 }

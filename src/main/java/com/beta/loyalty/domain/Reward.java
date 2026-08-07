@@ -51,6 +51,9 @@ public class Reward extends BaseEntity {
     @Column(length = 10)
     RewardTier tier;
 
+    @Column(length = 255)
+    String imagePath;
+
     @OneToMany(mappedBy = "reward", fetch = FetchType.LAZY)
     List<RedemptionRequest> redemptionRequests = new ArrayList<>();
 

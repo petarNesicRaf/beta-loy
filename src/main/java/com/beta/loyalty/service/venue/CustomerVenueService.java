@@ -14,6 +14,7 @@ import com.beta.loyalty.dto.venue.CustomerVenueEnrichedResponse.NextRewardSummar
 import com.beta.loyalty.dto.venue.VenueDetailsResponse;
 import com.beta.loyalty.dto.venue.VenueDetailsWithRewardResponse;
 import com.beta.loyalty.dto.venue.VenuePublicResponse;
+import com.beta.loyalty.service.storage.ImageUrlResolver;
 import com.beta.loyalty.domain.Reward;
 import com.beta.loyalty.repository.venue.VenueFavoriteRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
@@ -139,7 +140,8 @@ public class CustomerVenueService {
                     balance,
                     favoriteIds.contains(venue.getId()),
                     redeemableCount,
-                    nextReward
+                    nextReward,
+                    ImageUrlResolver.resolve(venue.getImagePath())
             );
         });
     }

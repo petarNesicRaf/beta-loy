@@ -50,6 +50,8 @@ public class Venue extends BaseEntity {
     @Column(nullable = false, length = 30)
     VenueType type = VenueType.DEFAULT;
 
+    @Column(length = 255)
+    String imagePath;
 
     @OneToMany(mappedBy = "venue", fetch = FetchType.LAZY)
     List<VenueStaffAssignment> staffAssignments = new ArrayList<>();
