@@ -27,7 +27,13 @@ public class RedisConfig {
 
         Map<String, RedisCacheConfiguration> perCacheConfig = Map.of(
                 "venues",       defaults.entryTtl(Duration.ofMinutes(10)),
-                "venue-rewards", defaults.entryTtl(Duration.ofMinutes(10))
+                "venue-rewards", defaults.entryTtl(Duration.ofMinutes(10)),
+                // Per-customer/reward analytics (CustomerAnalyticsService) - these hit raw
+                // data, not the daily rollup, so they're kept off the fast path with a longer TTL.
+                "analytics-customers",  defaults.entryTtl(Duration.ofHours(1)),
+                "analytics-retention",  defaults.entryTtl(Duration.ofHours(1)),
+                "analytics-lapsed",     defaults.entryTtl(Duration.ofHours(1)),
+                "analytics-rewards",    defaults.entryTtl(Duration.ofHours(1))
         );
 
         return RedisCacheManager.builder(connectionFactory)

@@ -122,4 +122,37 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
             @Param("customerId") UUID customerId,
             @Param("status")     RedemptionStatus status
     );
+
+    // --- Owner-facing rewards analytics (CustomerAnalyticsService) - raw data, Redis-cached
+    // by the caller. ---
+
+    // Most-redeemed rewards in [from, to), counting only requests that actually consumed
+    // points (APPROVED/FULFILLED - a rejected request never debited anything).
+    @Query(nativeQuery = true, value = """
+        SELECT reward_id, COUNT(*) AS redemption_count, COALESCE(SUM(points_cost_snapshot), 0) AS points_spent
+        FROM redemption_requests
+        WHERE venue_id = :venueId
+          AND status IN ('APPROVED', 'FULFILLED')
+          AND requested_at >= :from AND requested_at < :to
+        GROUP BY reward_id
+        ORDER BY redemption_count DESC
+        LIMIT :limit
+        """)
+    List<Object[]> findTopRewards(@Param("venueId") UUID venueId,
+                                   @Param("from") OffsetDateTime from,
+                                   @Param("to") OffsetDateTime to,
+                                   @Param("limit") int limit);
+
+    // One row per DECIDED request in [from, to): the decision (APPROVE/REJECT) and how long
+    // staff took to decide, in minutes - feeds approval/decline rate and avg decision time.
+    @Query(nativeQuery = true, value = """
+        SELECT d.decision, EXTRACT(EPOCH FROM (d.decided_at - rr.requested_at)) / 60.0 AS minutes
+        FROM redemption_requests rr
+        JOIN redemption_decisions d ON d.redemption_request_id = rr.id
+        WHERE rr.venue_id = :venueId
+          AND rr.requested_at >= :from AND rr.requested_at < :to
+        """)
+    List<Object[]> findDecisionStats(@Param("venueId") UUID venueId,
+                                      @Param("from") OffsetDateTime from,
+                                      @Param("to") OffsetDateTime to);
 }
