@@ -19,6 +19,8 @@ import java.util.UUID;
 public interface RewardRepository extends JpaRepository<Reward, UUID> {
     Page<Reward> findAllByVenueId(UUID venueId, Pageable pageable);
 
+    Page<Reward> findAllByVenueIdAndStatus(UUID venueId, RewardStatus status, Pageable pageable);
+
     @Query("select r from Reward r where r.venue.id = :venueId and r.venue.tenant.id = :tenantId")
     Page<Reward> findAllByVenueIdAndTenantId(@Param("venueId") UUID venueId, @Param("tenantId") UUID tenantId, Pageable pageable);
 

@@ -55,6 +55,7 @@ class AuthServiceLoginTest {
     private VenueStaffAssignmentRepository assignmentRepository;
     private PasswordEncoder passwordEncoder;
     private RefreshTokenService refreshTokenService;
+    private LoginAttemptService loginAttemptService;
     private AuthService authService;
 
     @BeforeEach
@@ -68,6 +69,7 @@ class AuthServiceLoginTest {
         CustomerIdentityRepository customerIdentityRepository = mock(CustomerIdentityRepository.class);
         GoogleIdTokenVerifierService googleIdTokenVerifierService = mock(GoogleIdTokenVerifierService.class);
         refreshTokenService = mock(RefreshTokenService.class);
+        loginAttemptService = mock(LoginAttemptService.class);
 
         when(jwtProps.accessTokenSeconds()).thenReturn(3600L);
         when(jwtProps.refreshTokenSeconds()).thenReturn(2592000L);
@@ -78,7 +80,8 @@ class AuthServiceLoginTest {
         when(refreshTokenService.create(any(), any(UserType.class), any(), any(), any())).thenReturn(mockRt);
 
         authService = new AuthService(customerRepo, staffRepo, assignmentRepository, passwordEncoder,
-                jwtService, jwtProps, customerIdentityRepository, googleIdTokenVerifierService, refreshTokenService);
+                jwtService, jwtProps, customerIdentityRepository, googleIdTokenVerifierService, refreshTokenService,
+                loginAttemptService);
     }
 
     // --- register: always customer ---
@@ -265,5 +268,64 @@ class AuthServiceLoginTest {
         a.setVenue(venue);
         a.setActive(true);
         return a;
+    }
+
+    // --- per-account login lockout ---
+
+    @Test
+    void loginRefusedWithoutTouchingCredentialsWhileAccountIsLocked() {
+        org.mockito.Mockito.doThrow(new com.beta.loyalty.exception.TooManyRequestsException("locked", 60))
+                .when(loginAttemptService).assertNotLocked("locked@example.com");
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("locked@example.com", "Password123!")))
+                .isInstanceOf(com.beta.loyalty.exception.TooManyRequestsException.class);
+
+        verify(staffRepo, never()).findByEmailIgnoreCase(any());
+        verify(customerRepo, never()).findByEmailIgnoreCase(any());
+        verify(loginAttemptService, never()).recordFailure(any());
+    }
+
+    @Test
+    void wrongPasswordIsCountedAsFailedAttempt() {
+        Customer customer = new Customer();
+        customer.setId(UUID.randomUUID());
+        customer.setStatus(CustomerStatus.ACTIVE);
+        customer.setPasswordHash("hash");
+        when(staffRepo.findByEmailIgnoreCase("c@example.com")).thenReturn(Optional.empty());
+        when(customerRepo.findByEmailIgnoreCase("c@example.com")).thenReturn(Optional.of(customer));
+        when(passwordEncoder.matches("wrong", "hash")).thenReturn(false);
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("c@example.com", "wrong")))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(loginAttemptService).recordFailure("c@example.com");
+        verify(loginAttemptService, never()).reset(any());
+    }
+
+    @Test
+    void unknownAccountIsCountedToo() {
+        when(staffRepo.findByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
+        when(customerRepo.findByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("ghost@example.com", "whatever")))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(loginAttemptService).recordFailure("ghost@example.com");
+    }
+
+    @Test
+    void successfulLoginResetsFailureCounter() {
+        Customer customer = new Customer();
+        customer.setId(UUID.randomUUID());
+        customer.setStatus(CustomerStatus.ACTIVE);
+        customer.setPasswordHash("hash");
+        when(staffRepo.findByEmailIgnoreCase("ok@example.com")).thenReturn(Optional.empty());
+        when(customerRepo.findByEmailIgnoreCase("ok@example.com")).thenReturn(Optional.of(customer));
+        when(passwordEncoder.matches("right", "hash")).thenReturn(true);
+
+        authService.login(new LoginRequest("ok@example.com", "right"));
+
+        verify(loginAttemptService).reset("ok@example.com");
+        verify(loginAttemptService, never()).recordFailure(any());
     }
 }

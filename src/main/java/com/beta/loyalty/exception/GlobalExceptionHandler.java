@@ -1,9 +1,12 @@
 package com.beta.loyalty.exception;
 
+import com.beta.loyalty.observability.RequestLoggingFilter;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.FieldError;
@@ -22,6 +25,9 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     record ApiError(String error, int status, OffsetDateTime timestamp) {}
+    // 500 only: carries the correlation id so a user/client can quote it and the matching log
+    // lines (incl. the stack trace) can be found instantly.
+    record ServerError(String error, int status, OffsetDateTime timestamp, String requestId) {}
     record ValidationError(String error, int status, OffsetDateTime timestamp, Map<String, String> fields) {}
 
     // 400 — invalid input (manual throws)
@@ -75,6 +81,15 @@ public class GlobalExceptionHandler {
         return new ApiError("Access denied", 403, OffsetDateTime.now());
     }
 
+    // 429 — login lockout (the per-request rate limit answers 429 itself in RateLimitFilter,
+    // before a controller is ever reached)
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiError> tooManyRequests(TooManyRequestsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(new ApiError(ex.getMessage(), 429, OffsetDateTime.now()));
+    }
+
     // 404 — resource not found
     @ExceptionHandler(NotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -92,8 +107,9 @@ public class GlobalExceptionHandler {
     // 500 — unexpected error; log full trace internally, return generic message to client
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    public ApiError unexpected(Exception ex) {
+    public ServerError unexpected(Exception ex) {
         log.error("Unhandled exception", ex);
-        return new ApiError("An unexpected error occurred", 500, OffsetDateTime.now());
+        return new ServerError("An unexpected error occurred", 500, OffsetDateTime.now(),
+                MDC.get(RequestLoggingFilter.MDC_REQUEST_ID));
     }
 }

@@ -2,6 +2,7 @@ package com.beta.loyalty.service.venue;
 
 import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.exception.NotFoundException;
+import com.beta.loyalty.domain.enums.RewardStatus;
 import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.domain.enums.VenueType;
 import com.beta.loyalty.domain.Venue;
@@ -79,7 +80,7 @@ public class CustomerVenueService {
 
         Pageable top5 = PageRequest.of(0, 5, Sort.by("createdAt").descending());
         List<RewardPublicResponse> rewards = rewardRepository
-                .findAllByVenueId(venueId, top5)
+                .findAllByVenueIdAndStatus(venueId, RewardStatus.ACTIVE, top5)
                 .map(RewardPublicResponse::from)
                 .getContent();
 

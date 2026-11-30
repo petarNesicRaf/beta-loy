@@ -13,7 +13,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -22,7 +21,7 @@ public class StaffRedemptionService {
     private final RedemptionRequestRepository redemptionRequestRepository;
     private final VenueStaffAssignmentRepository staffAssignmentRepository;
 
-    public List<RedemptionRequestDto> getPending(UUID staffUserId, UUID venueId) {
+    public Page<RedemptionRequestDto> getPending(UUID staffUserId, UUID venueId, Pageable pageable) {
 
         if (!staffAssignmentRepository
                 .existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
@@ -30,10 +29,8 @@ public class StaffRedemptionService {
         }
 
         return redemptionRequestRepository
-                .findActivePendingByVenue(venueId, RedemptionStatus.PENDING)
-                .stream()
-                .map(this::toDto)
-                .toList();
+                .findActivePendingByVenue(venueId, RedemptionStatus.PENDING, pageable)
+                .map(this::toDto);
     }
 
     public Page<RedemptionRequestDto> getHistory(

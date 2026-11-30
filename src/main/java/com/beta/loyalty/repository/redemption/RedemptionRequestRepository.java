@@ -51,9 +51,10 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
       and rr.status = :status
       and rr.expiresAt > CURRENT_TIMESTAMP
     order by rr.requestedAt desc""")
-    List<RedemptionRequest> findActivePendingByVenue(
-            UUID venueId,
-            RedemptionStatus status
+    Page<RedemptionRequest> findActivePendingByVenue(
+            @Param("venueId") UUID venueId,
+            @Param("status") RedemptionStatus status,
+            Pageable pageable
     );
 
     @Query("""

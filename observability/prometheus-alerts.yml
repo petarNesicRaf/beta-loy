@@ -1,0 +1,63 @@
+# Example Prometheus alert rules for the loyalty backend.
+# Metric names come from Spring Boot Actuator / Micrometer (scraped from /actuator/prometheus);
+# `application="loyalty"` is added by management.metrics.tags.application. Load with
+#   rule_files: ["prometheus-alerts.yml"]
+groups:
+  - name: loyalty-api
+    rules:
+      - alert: HighServerErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="loyalty",status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{application="loyalty"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "More than 5% of requests are failing with 5xx"
+
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_requests_seconds_bucket{application="loyalty"}[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 request latency above 1s"
+
+      - alert: RedisDownRateLimitingDisabled
+        # Rate limiting and login lockout fail OPEN when Redis is unreachable - the API keeps
+        # working but is unprotected until this clears.
+        expr: increase(ratelimit_fail_open_total{application="loyalty"}[5m]) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis unreachable: rate limiting / login lockout are failing open"
+
+      - alert: RateLimitBlockSpike
+        expr: sum(rate(ratelimit_blocked_total{application="loyalty"}[5m])) > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Sustained 429s - possible abuse or a client stuck in a retry loop"
+
+      - alert: LoginBruteForce
+        expr: sum(rate(auth_login_locked_total{application="loyalty"}[10m])) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Accounts are repeatedly hitting the failed-login lockout"
+
+      - alert: JvmHeapNearLimit
+        expr: |
+          sum(jvm_memory_used_bytes{application="loyalty",area="heap"})
+            / sum(jvm_memory_max_bytes{application="loyalty",area="heap"}) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "JVM heap above 90%"
+
+      - alert: DbConnectionPoolExhausted
+        expr: hikaricp_connections_pending{application="loyalty"} > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Requests are waiting for a database connection"

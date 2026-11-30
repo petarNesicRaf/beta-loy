@@ -21,6 +21,7 @@ import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
 import com.beta.loyalty.security.jwt.JwtProperties;
 import com.beta.loyalty.security.jwt.JwtService;
 import com.beta.loyalty.service.auth.AuthService;
+import com.beta.loyalty.service.auth.LoginAttemptService;
 import com.beta.loyalty.service.auth.RefreshTokenService;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
@@ -76,7 +77,8 @@ public class AuthSteps {
         venueStaffAssignmentRepository = mock(VenueStaffAssignmentRepository.class);
 
         authService = new AuthService(customerRepo, staffRepo, venueStaffAssignmentRepository, passwordEncoder,
-                jwtService, jwtProps, customerIdentityRepo, googleVerifier, refreshTokenService);
+                jwtService, jwtProps, customerIdentityRepo, googleVerifier, refreshTokenService,
+                mock(LoginAttemptService.class));
 
         tokenResponse = null;
     }

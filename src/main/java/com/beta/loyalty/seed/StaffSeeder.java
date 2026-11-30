@@ -26,13 +26,15 @@ import java.util.Set;
  * Seeds staff users, roles, and venue assignments.
  * Runs after TenantVenueSeeder (Order 1).
  *
+ * Only two roles exist: OWNER and STAFF (see VenueStaffService.ASSIGNABLE_ROLES) - there is
+ * no MANAGER/CASHIER distinction, so seed data mirrors that: one OWNER and one STAFF account
+ * per tenant, each assigned to every venue in that tenant.
+ *
  * Staff credentials (all share the same password for dev convenience):
- *   docker.owner@example.com   / Staff123!  — OWNER,   Docker Dorcol + Docker NBG
- *   docker.manager@example.com / Staff123!  — MANAGER, Docker Dorcol
- *   docker.cashier@example.com / Staff123!  — CASHIER, Docker Dorcol + Docker NBG
- *   saint.owner@example.com    / Staff123!  — OWNER,   Saint Stadion + Saint Bulevar
- *   saint.manager@example.com  / Staff123!  — MANAGER, Saint Stadion
- *   saint.cashier@example.com  / Staff123!  — CASHIER, Saint Bulevar
+ *   docker.owner@example.com / Staff123!  — OWNER, Docker Dorcol + Docker NBG
+ *   docker.staff@example.com / Staff123!  — STAFF, Docker Dorcol + Docker NBG
+ *   saint.owner@example.com  / Staff123!  — OWNER, Saint Stadion + Saint Bulevar
+ *   saint.staff@example.com  / Staff123!  — STAFF, Saint Stadion + Saint Bulevar
  */
 @Component
 @Order(2)
@@ -60,47 +62,30 @@ public class StaffSeeder implements ApplicationRunner {
         Tenant saint  = tenantRepository.findByNameIgnoreCase("Saint Tenant").orElse(null);
         if (docker == null || saint == null) return;
 
-        seedDockerStaff(docker);
-        seedSaintStaff(saint);
+        seedTenantStaff(docker, "docker.owner@example.com", "Docker Owner",
+                "docker.staff@example.com", "Docker Staff",
+                "Docker Dorcol", "Docker NBG");
+        seedTenantStaff(saint, "saint.owner@example.com", "Saint Owner",
+                "saint.staff@example.com", "Saint Staff",
+                "Saint Stadion", "Saint Bulevar");
     }
 
-    private void seedDockerStaff(Tenant docker) {
-        Role ownerRole   = seedRole(docker, "OWNER");
-        Role managerRole = seedRole(docker, "MANAGER");
-        Role cashierRole = seedRole(docker, "CASHIER");
+    private void seedTenantStaff(Tenant tenant,
+                                  String ownerEmail, String ownerName,
+                                  String staffEmail, String staffName,
+                                  String... venueNames) {
+        Role ownerRole = seedRole(tenant, "OWNER");
+        Role staffRole = seedRole(tenant, "STAFF");
 
-        StaffUser owner   = seedStaff(docker, "docker.owner@example.com",   "Docker Owner",   Set.of(ownerRole));
-        StaffUser manager = seedStaff(docker, "docker.manager@example.com", "Docker Manager", Set.of(managerRole));
-        StaffUser cashier = seedStaff(docker, "docker.cashier@example.com", "Docker Cashier", Set.of(cashierRole));
+        StaffUser owner = seedStaff(tenant, ownerEmail, ownerName, Set.of(ownerRole));
+        StaffUser staff = seedStaff(tenant, staffEmail, staffName, Set.of(staffRole));
 
-        venueRepository.findByTenantAndNameIgnoreCase(docker, "Docker Dorcol").ifPresent(v -> {
-            assign(owner,   v);
-            assign(manager, v);
-            assign(cashier, v);
-        });
-        venueRepository.findByTenantAndNameIgnoreCase(docker, "Docker NBG").ifPresent(v -> {
-            assign(owner,   v);
-            assign(cashier, v);
-        });
-    }
-
-    private void seedSaintStaff(Tenant saint) {
-        Role ownerRole   = seedRole(saint, "OWNER");
-        Role managerRole = seedRole(saint, "MANAGER");
-        Role cashierRole = seedRole(saint, "CASHIER");
-
-        StaffUser owner   = seedStaff(saint, "saint.owner@example.com",   "Saint Owner",   Set.of(ownerRole));
-        StaffUser manager = seedStaff(saint, "saint.manager@example.com", "Saint Manager", Set.of(managerRole));
-        StaffUser cashier = seedStaff(saint, "saint.cashier@example.com", "Saint Cashier", Set.of(cashierRole));
-
-        venueRepository.findByTenantAndNameIgnoreCase(saint, "Saint Stadion").ifPresent(v -> {
-            assign(owner,   v);
-            assign(manager, v);
-        });
-        venueRepository.findByTenantAndNameIgnoreCase(saint, "Saint Bulevar").ifPresent(v -> {
-            assign(owner,   v);
-            assign(cashier, v);
-        });
+        for (String venueName : venueNames) {
+            venueRepository.findByTenantAndNameIgnoreCase(tenant, venueName).ifPresent(v -> {
+                assign(owner, v);
+                assign(staff, v);
+            });
+        }
     }
 
     private Role seedRole(Tenant tenant, String name) {

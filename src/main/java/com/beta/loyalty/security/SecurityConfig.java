@@ -3,7 +3,13 @@ package com.beta.loyalty.security;
 import com.beta.loyalty.security.jwt.JwtAuthFilter;
 import com.beta.loyalty.security.jwt.JwtProperties;
 import com.beta.loyalty.security.jwt.JwtService;
+import com.beta.loyalty.security.ratelimit.RateLimitFilter;
+import com.beta.loyalty.security.ratelimit.RateLimitMetrics;
+import com.beta.loyalty.security.ratelimit.RateLimitProperties;
+import com.beta.loyalty.security.ratelimit.RateLimiter;
 import jakarta.servlet.DispatcherType;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -22,6 +28,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 
 @Configuration
 @EnableMethodSecurity
+@EnableConfigurationProperties(RateLimitProperties.class)
 public class SecurityConfig {
     @Bean
     public JwtService jwtService(JwtProperties props) {
@@ -54,12 +61,35 @@ public class SecurityConfig {
     }
 
     @Bean
+    public RateLimitFilter rateLimitFilter(RateLimiter rateLimiter, RateLimitProperties props, RateLimitMetrics metrics) {
+        return new RateLimitFilter(rateLimiter, props, metrics);
+    }
+
+    // A Filter @Bean is ALSO auto-registered in the servlet container's own filter chain, on top
+    // of the SecurityFilterChain we add it to below. These two registrations switch that
+    // duplicate off: the filters run exactly once, inside the security chain, where
+    // ordering relative to the other security filters is actually controlled.
+    @Bean
+    public FilterRegistrationBean<JwtAuthFilter> jwtAuthFilterRegistration(JwtAuthFilter filter) {
+        FilterRegistrationBean<JwtAuthFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+        FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthFilter jwtAuthFilter) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, JwtAuthFilter jwtAuthFilter, RateLimitFilter rateLimitFilter) throws Exception {
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -74,6 +104,10 @@ public class SecurityConfig {
                                 "/api/v1/auth/google", "/api/v1/auth/refresh"
                         ).permitAll()
                         .requestMatchers("/api/v1/onboarding/**").hasRole("PLATFORM_ADMIN")
+                        // Actuator: health stays open for probes, metrics (incl. rate-limit
+                        // counters) and anything else is platform-admin only.
+                        .requestMatchers("/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/**").hasRole("PLATFORM_ADMIN")
                         .requestMatchers("/v3/api-docs/**").permitAll()
                         .requestMatchers("/swagger-ui.html").permitAll()
                         .requestMatchers("/swagger-ui/**").permitAll()
@@ -89,6 +123,9 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                // After JwtAuthFilter so the SecurityContext is already populated (if a valid
+                // token was presented) by the time RateLimitFilter picks a rate-limit key.
+                .addFilterAfter(rateLimitFilter, JwtAuthFilter.class)
                 .build();
     }
     @Bean

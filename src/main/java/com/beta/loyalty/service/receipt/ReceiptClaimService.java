@@ -3,28 +3,48 @@ package com.beta.loyalty.service.receipt;
 import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.repository.auth.CustomerAuthRepository;
 import com.beta.loyalty.domain.Customer;
+import com.beta.loyalty.domain.ReceiptClaimAllocation;
+import com.beta.loyalty.domain.enums.AllocationStatus;
+import com.beta.loyalty.domain.enums.FriendshipStatus;
 import com.beta.loyalty.domain.enums.LedgerSourceType;
 import com.beta.loyalty.domain.enums.ReceiptClaimStatus;
 import com.beta.loyalty.domain.enums.ReceiptStatus;
+import com.beta.loyalty.domain.enums.ShareType;
 import com.beta.loyalty.domain.Receipt;
 import com.beta.loyalty.domain.ReceiptClaim;
 import com.beta.loyalty.domain.Venue;
 import com.beta.loyalty.domain.PointsRule;
+import com.beta.loyalty.dto.friends.FriendshipPair;
+import com.beta.loyalty.exception.ConflictException;
+import com.beta.loyalty.exception.ForbiddenException;
+import com.beta.loyalty.exception.NotFoundException;
+import com.beta.loyalty.repository.friends.CustomerFriendshipRepository;
+import com.beta.loyalty.repository.receipt.ReceiptClaimAllocationRepository;
 import com.beta.loyalty.service.points.PointsService;
+import com.beta.loyalty.dto.receipt.ReceiptClaimAllocationResponse;
+import com.beta.loyalty.dto.receipt.ReceiptClaimEqualSplitRequest;
 import com.beta.loyalty.dto.receipt.ReceiptClaimRequest;
 import com.beta.loyalty.dto.receipt.ReceiptClaimResponse;
+import com.beta.loyalty.dto.receipt.ReceiptClaimSplitRequest;
+import com.beta.loyalty.dto.receipt.ReceiptClaimSplitResponse;
+import com.beta.loyalty.dto.receipt.SplitParticipantRequest;
 import com.beta.loyalty.repository.points.PointsRuleRepository;
 import com.beta.loyalty.repository.receipt.ReceiptClaimRepository;
 import com.beta.loyalty.repository.receipt.ReceiptRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,7 +53,9 @@ import java.util.UUID;
 public class ReceiptClaimService {
     private final ReceiptRepository receiptRepository;
     private final ReceiptClaimRepository claimRepository;
+    private final ReceiptClaimAllocationRepository allocationRepository;
     private final CustomerAuthRepository customerAuthRepository;
+    private final CustomerFriendshipRepository friendshipRepository;
     private final VenueRepository venueRepository;
     private final PointsService pointsService;
     private final PointsRuleRepository pointsRuleRepository;
@@ -86,7 +108,8 @@ public class ReceiptClaimService {
         );
 
         // ako racun ne postoji u bazi insertuje ga, u suprotnom je zakljucan
-        Receipt receipt = lockOrCreateReceipt(venueRef, req, receiptHash);
+        Receipt receipt = lockOrCreateReceipt(venueRef, req.externalReceiptId(), req.issuedAt(),
+                req.amount(), req.currency(), receiptHash);
 
         ReceiptClaim claim = lockOrCreateClaim(customerRef, venueRef, receipt);
 
@@ -117,7 +140,8 @@ public class ReceiptClaimService {
         return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), points);
     }
 
-    private Receipt lockOrCreateReceipt(Venue venueRef, ReceiptClaimRequest req, String receiptHash) {
+    private Receipt lockOrCreateReceipt(Venue venueRef, String externalReceiptId, OffsetDateTime issuedAt,
+                                         BigDecimal amount, String currency, String receiptHash) {
         var locked = receiptRepository.findForUpdate(venueRef.getId(), receiptHash);
         if (locked.isPresent()) return locked.get();
 
@@ -127,10 +151,10 @@ public class ReceiptClaimService {
             created.setPib(venueRef.getPib());
             created.setTenantId(venueRef.getTenant().getId()); // adapt if your TenantOwnedEntity uses tenantId setter
             created.setReceiptHash(receiptHash);
-            created.setExternalReceiptId(req.externalReceiptId());
-            created.setIssuedAt(req.issuedAt());
-            created.setAmount(req.amount());
-            created.setCurrency(req.currency());
+            created.setExternalReceiptId(externalReceiptId);
+            created.setIssuedAt(issuedAt);
+            created.setAmount(amount);
+            created.setCurrency(currency);
             created.setStatus(ReceiptStatus.VALID);
 
             receiptRepository.saveAndFlush(created);
@@ -191,6 +215,248 @@ public class ReceiptClaimService {
         if (pib == null) return null;
         // keep only digits (PIB is numeric)
         return pib.replaceAll("\\D", "");
+    }
+
+    // ---------------------------------------------------------------------
+    // Split claims: initiator scans a receipt and divides the points it's
+    // worth among their friends. Each friend gets a PENDING allocation they
+    // must accept (points awarded then) or decline (forfeited, not
+    // redistributed) before the claim is FINALIZED.
+    // ---------------------------------------------------------------------
+
+    @Transactional
+    public ReceiptClaimSplitResponse claimSplit(ReceiptClaimSplitRequest req) {
+        UUID initiatorId = CurrentUser.requirePrincipal().userId();
+
+        if (req.amount() == null || req.amount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("amount must be > 0");
+        }
+        if (req.currency() == null || req.currency().isBlank()) {
+            throw new IllegalArgumentException("currency is required");
+        }
+        if (req.issuedAt() == null) {
+            throw new IllegalArgumentException("issuedAt is required");
+        }
+        if (req.venueId() == null) {
+            throw new IllegalArgumentException("venueId is required");
+        }
+        if (req.pib() == null || req.pib().isBlank()) {
+            throw new IllegalArgumentException("pib is required");
+        }
+
+        // De-dup participants and drop the initiator if they listed themselves - their share
+        // is always the implicit remainder below, never a listed participant.
+        LinkedHashMap<UUID, SplitParticipantRequest> byCustomer = new LinkedHashMap<>();
+        for (SplitParticipantRequest p : req.participants()) {
+            if (p.customerId() == null) throw new IllegalArgumentException("participant customerId is required");
+            if (p.customerId().equals(initiatorId)) continue;
+            byCustomer.putIfAbsent(p.customerId(), p);
+        }
+        List<SplitParticipantRequest> participants = List.copyOf(byCustomer.values());
+        if (participants.isEmpty()) {
+            throw new IllegalArgumentException("At least one friend other than yourself is required to split a receipt");
+        }
+
+        // Every participant must be an accepted friend of the initiator.
+        for (SplitParticipantRequest p : participants) {
+            FriendshipPair.Pair pair = FriendshipPair.canonical(initiatorId, p.customerId());
+            boolean isFriend = friendshipRepository.findByCustomerAIdAndCustomerBId(pair.a(), pair.b())
+                    .map(f -> f.getStatus() == FriendshipStatus.ACCEPTED)
+                    .orElse(false);
+            if (!isFriend) {
+                throw new ConflictException("Customer " + p.customerId() + " is not an accepted friend");
+            }
+        }
+
+        Customer initiatorRef = customerAuthRepository.getReferenceById(initiatorId);
+        Venue venueRef = venueRepository.getReferenceById(req.venueId());
+        String venuePib = normalizePib(venueRef.getPib());
+        String reqPib = normalizePib(req.pib());
+
+        if (venuePib == null || venuePib.isBlank()) {
+            throw new ConflictException("Venue PIB is not configured");
+        }
+        if (!venuePib.equals(reqPib)) {
+            throw new IllegalArgumentException("Receipt PIB does not match venue");
+        }
+
+        String receiptHash = ReceiptHashing.sha256ReceiptHash(
+                venueRef.getId(),
+                req.externalReceiptId(),
+                req.qrRaw(),
+                req.issuedAt().toInstant().toString(),
+                req.amount().stripTrailingZeros().toPlainString(),
+                req.currency()
+        );
+
+        Receipt receipt = lockOrCreateReceipt(venueRef, req.externalReceiptId(), req.issuedAt(),
+                req.amount(), req.currency(), receiptHash);
+
+        ReceiptClaim claim = createSplitClaim(initiatorRef, venueRef, receipt);
+
+        long totalPoints = calculatePoints(req.amount(), venueRef.getId());
+        claim.setCalculatedPointsTotal(totalPoints);
+
+        List<ReceiptClaimAllocation> allocations = new ArrayList<>();
+        long allocatedToOthers = 0;
+
+        if (req.shareType() == ShareType.EQUAL) {
+            int totalShares = participants.size() + 1; // + initiator
+            long perShare = totalPoints / totalShares; // floor; remainder goes to the initiator below
+            for (SplitParticipantRequest p : participants) {
+                ReceiptClaimAllocation a = newPendingAllocation(claim, p.customerId(), ShareType.EQUAL, null, perShare);
+                allocations.add(a);
+                allocatedToOthers += perShare;
+            }
+        } else { // CUSTOM
+            BigDecimal shareSum = BigDecimal.ZERO;
+            for (SplitParticipantRequest p : participants) {
+                if (p.shareValue() == null) {
+                    throw new IllegalArgumentException("shareValue is required for every participant when shareType is CUSTOM");
+                }
+                shareSum = shareSum.add(p.shareValue());
+            }
+            if (shareSum.compareTo(BigDecimal.ONE) > 0) {
+                throw new IllegalArgumentException("Sum of participant shares cannot exceed 1.0");
+            }
+            for (SplitParticipantRequest p : participants) {
+                long points = BigDecimal.valueOf(totalPoints)
+                        .multiply(p.shareValue())
+                        .setScale(0, RoundingMode.FLOOR)
+                        .longValueExact();
+                ReceiptClaimAllocation a = newPendingAllocation(claim, p.customerId(), ShareType.CUSTOM, p.shareValue(), points);
+                allocations.add(a);
+                allocatedToOthers += points;
+            }
+        }
+
+        // The initiator takes whatever's left - this absorbs flooring remainders too, so no
+        // points are ever lost - and is auto-accepted; they don't "accept" their own split.
+        long initiatorPoints = totalPoints - allocatedToOthers;
+        ReceiptClaimAllocation initiatorAllocation = new ReceiptClaimAllocation();
+        initiatorAllocation.setReceiptClaim(claim);
+        initiatorAllocation.setRecipientCustomer(initiatorRef);
+        initiatorAllocation.setShareType(req.shareType());
+        initiatorAllocation.setAllocatedPoints(initiatorPoints);
+        initiatorAllocation.setStatus(AllocationStatus.ACCEPTED);
+        initiatorAllocation.setRespondedAt(OffsetDateTime.now());
+        allocations.add(initiatorAllocation);
+
+        claim.getAllocations().addAll(allocations);
+        claimRepository.saveAndFlush(claim); // cascades allocations, assigns their ids
+
+        if (initiatorPoints > 0) {
+            pointsService.earn(initiatorId, venueRef.getId(), initiatorPoints,
+                    LedgerSourceType.RECEIPT_CLAIM, initiatorAllocation.getId());
+        }
+
+        return ReceiptClaimSplitResponse.from(claim);
+    }
+
+    // Convenience wrapper for the mobile "tick your friends" picker: a flat list of friend ids,
+    // always EQUAL. Just reshapes into a ReceiptClaimSplitRequest and reuses claimSplit's logic
+    // (friendship checks, receipt/claim locking, allocation math) as-is.
+    @Transactional
+    public ReceiptClaimSplitResponse claimSplitEqual(ReceiptClaimEqualSplitRequest req) {
+        List<SplitParticipantRequest> participants = req.friendIds().stream()
+                .map(friendId -> new SplitParticipantRequest(friendId, null))
+                .toList();
+
+        ReceiptClaimSplitRequest full = new ReceiptClaimSplitRequest(
+                req.venueId(),
+                req.pib(),
+                req.qrRaw(),
+                req.issuedAt(),
+                req.amount(),
+                req.currency(),
+                req.externalReceiptId(),
+                ShareType.EQUAL,
+                participants
+        );
+        return claimSplit(full);
+    }
+
+    @Transactional
+    public ReceiptClaimAllocationResponse respondToAllocation(UUID allocationId, boolean accept) {
+        UUID me = CurrentUser.requirePrincipal().userId();
+
+        ReceiptClaimAllocation allocation = allocationRepository.findById(allocationId)
+                .orElseThrow(() -> new NotFoundException("Split allocation not found"));
+
+        if (!allocation.getRecipientCustomer().getId().equals(me)) {
+            throw new ForbiddenException("This split request is not addressed to you");
+        }
+        if (allocation.getStatus() != AllocationStatus.PENDING) {
+            throw new ConflictException("This split request has already been responded to");
+        }
+
+        ReceiptClaim claim = allocation.getReceiptClaim();
+
+        allocation.setStatus(accept ? AllocationStatus.ACCEPTED : AllocationStatus.DECLINED);
+        allocation.setRespondedAt(OffsetDateTime.now());
+        allocationRepository.save(allocation);
+
+        if (accept && allocation.getAllocatedPoints() > 0) {
+            pointsService.earn(me, claim.getVenue().getId(), allocation.getAllocatedPoints(),
+                    LedgerSourceType.RECEIPT_CLAIM, allocation.getId());
+        }
+
+        finalizeClaimIfAllResponded(claim);
+
+        return ReceiptClaimAllocationResponse.from(allocation);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ReceiptClaimAllocationResponse> listPendingAllocationsForMe(Pageable pageable) {
+        UUID me = CurrentUser.requirePrincipal().userId();
+        return allocationRepository.findPendingForRecipient(me, pageable)
+                .map(ReceiptClaimAllocationResponse::from);
+    }
+
+    private ReceiptClaimAllocation newPendingAllocation(ReceiptClaim claim, UUID recipientCustomerId,
+                                                          ShareType shareType, BigDecimal shareValue, long points) {
+        Customer recipientRef = customerAuthRepository.findById(recipientCustomerId)
+                .orElseThrow(() -> new NotFoundException("Customer not found: " + recipientCustomerId));
+        ReceiptClaimAllocation a = new ReceiptClaimAllocation();
+        a.setReceiptClaim(claim);
+        a.setRecipientCustomer(recipientRef);
+        a.setShareType(shareType);
+        a.setShareValue(shareValue);
+        a.setAllocatedPoints(points);
+        a.setStatus(AllocationStatus.PENDING);
+        return a;
+    }
+
+    // Every allocation on a receipt claim is created up front, so "everyone has responded"
+    // is the only condition needed to close it out - there's nothing left pending.
+    private void finalizeClaimIfAllResponded(ReceiptClaim claim) {
+        boolean allResponded = claim.getAllocations().stream()
+                .noneMatch(a -> a.getStatus() == AllocationStatus.PENDING);
+        if (allResponded && claim.getStatus() == ReceiptClaimStatus.PENDING_SPLIT_ACCEPTANCE) {
+            claim.setStatus(ReceiptClaimStatus.FINALIZED);
+            claim.setFinalizedAt(OffsetDateTime.now());
+            claimRepository.save(claim);
+        }
+    }
+
+    private ReceiptClaim createSplitClaim(Customer initiatorRef, Venue venueRef, Receipt receipt) {
+        // Unlike lockOrCreateClaim (used by the individual-claim flow, which treats an existing
+        // claim as idempotent success), a split explicitly refuses to piggyback on any claim -
+        // individual or split - that already exists for this receipt.
+        if (claimRepository.existsByReceipt_Id(receipt.getId())) {
+            throw new ConflictException("Receipt already claimed");
+        }
+        try {
+            ReceiptClaim claim = new ReceiptClaim();
+            claim.setTenantId(venueRef.getTenant().getId());
+            claim.setVenue(venueRef);
+            claim.setReceipt(receipt);
+            claim.setInitiatorCustomer(initiatorRef);
+            claim.setStatus(ReceiptClaimStatus.PENDING_SPLIT_ACCEPTANCE);
+            return claimRepository.saveAndFlush(claim);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Receipt already claimed");
+        }
     }
 
 }

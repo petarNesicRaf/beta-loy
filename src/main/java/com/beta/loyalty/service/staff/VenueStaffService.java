@@ -32,9 +32,8 @@ import java.util.UUID;
 
 // Owner-side staff account management. Every account created here is a standalone login
 // (own userId, own audit trail) bound to exactly one venue at creation time - see
-// CreateStaffRequest. The Role catalogue (OWNER/MANAGER/CASHIER/...) still exists for
-// display purposes, but only "OWNER" vs anything-else is security-relevant (AuthService
-// collapses it to a binary ROLE_OWNER/ROLE_STAFF JWT claim).
+// CreateStaffRequest. Only two roles exist - OWNER and STAFF (ASSIGNABLE_ROLES below) -
+// which AuthService mints directly as the binary ROLE_OWNER/ROLE_STAFF JWT claim.
 @Service
 @RequiredArgsConstructor
 public class VenueStaffService {

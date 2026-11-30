@@ -10,7 +10,9 @@ import com.beta.loyalty.domain.enums.ReceiptClaimStatus;
 import com.beta.loyalty.dto.receipt.ReceiptClaimRequest;
 import com.beta.loyalty.dto.receipt.ReceiptClaimResponse;
 import com.beta.loyalty.repository.auth.CustomerAuthRepository;
+import com.beta.loyalty.repository.friends.CustomerFriendshipRepository;
 import com.beta.loyalty.repository.points.PointsRuleRepository;
+import com.beta.loyalty.repository.receipt.ReceiptClaimAllocationRepository;
 import com.beta.loyalty.repository.receipt.ReceiptClaimRepository;
 import com.beta.loyalty.repository.receipt.ReceiptRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
@@ -41,7 +43,9 @@ public class ReceiptClaimSteps {
 
     private ReceiptRepository receiptRepository;
     private ReceiptClaimRepository claimRepository;
+    private ReceiptClaimAllocationRepository allocationRepository;
     private CustomerAuthRepository customerAuthRepository;
+    private CustomerFriendshipRepository friendshipRepository;
     private VenueRepository venueRepository;
     private PointsService pointsService;
     private PointsRuleRepository pointsRuleRepository;
@@ -55,13 +59,15 @@ public class ReceiptClaimSteps {
     public void setUp() {
         receiptRepository = mock(ReceiptRepository.class);
         claimRepository = mock(ReceiptClaimRepository.class);
+        allocationRepository = mock(ReceiptClaimAllocationRepository.class);
         customerAuthRepository = mock(CustomerAuthRepository.class);
+        friendshipRepository = mock(CustomerFriendshipRepository.class);
         venueRepository = mock(VenueRepository.class);
         pointsService = mock(PointsService.class);
         pointsRuleRepository = mock(PointsRuleRepository.class);
 
-        receiptClaimService = new ReceiptClaimService(receiptRepository, claimRepository,
-                customerAuthRepository, venueRepository, pointsService, pointsRuleRepository);
+        receiptClaimService = new ReceiptClaimService(receiptRepository, claimRepository, allocationRepository,
+                customerAuthRepository, friendshipRepository, venueRepository, pointsService, pointsRuleRepository);
 
         customerId = null;
         claimResponse = null;

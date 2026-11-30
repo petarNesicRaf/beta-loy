@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 
@@ -48,6 +49,7 @@ public class AuthService {
     private final CustomerIdentityRepository customerIdentityRepository;
     private final GoogleIdTokenVerifierService googleIdTokenVerifierService;
     private final RefreshTokenService refreshTokenService;
+    private final LoginAttemptService loginAttemptService;
 
     // --- Customer self-signup ---
 
@@ -79,6 +81,10 @@ public class AuthService {
     // login always takes priority over a coincidentally-matching personal signup).
 
     public TokenResponse login(LoginRequest req) {
+        return withLockout(req.identifier(), () -> doLogin(req));
+    }
+
+    private TokenResponse doLogin(LoginRequest req) {
         if (looksLikeEmail(req.identifier())) {
             Optional<StaffUser> staffMatch = staffRepo.findByEmailIgnoreCase(req.identifier());
             if (staffMatch.isPresent()) {
@@ -101,6 +107,24 @@ public class AuthService {
             throw new UnauthorizedException("Invalid credentials");
         }
         return issueCustomerToken(customer);
+    }
+
+    // Per-account brute-force lockout around every password login (see LoginAttemptService):
+    // refuse outright while locked, count each rejected attempt - unknown identifiers and
+    // disabled accounts included, so the response never hints at which accounts exist - and
+    // clear the counter on success. Only auth rejections count; anything else (e.g. a
+    // provisioning conflict after a correct password) is not a guess.
+    private TokenResponse withLockout(String identifier, Supplier<TokenResponse> login) {
+        loginAttemptService.assertNotLocked(identifier);
+        TokenResponse response;
+        try {
+            response = login.get();
+        } catch (UnauthorizedException | NotFoundException e) {
+            loginAttemptService.recordFailure(identifier);
+            throw e;
+        }
+        loginAttemptService.reset(identifier);
+        return response;
     }
 
     // --- "Who am I" - client convenience only, not a security boundary (see AuthMeResponse). ---
@@ -165,6 +189,10 @@ public class AuthService {
     }
 
     public TokenResponse customerLogin(LoginRequest req) {
+        return withLockout(req.identifier(), () -> doCustomerLogin(req));
+    }
+
+    private TokenResponse doCustomerLogin(LoginRequest req) {
         Customer customer = findCustomerByIdentifier(req.identifier());
         if (customer.getStatus() == CustomerStatus.DISABLED) {
             throw new UnauthorizedException("Customer is disabled");
@@ -176,6 +204,10 @@ public class AuthService {
     }
 
     public TokenResponse staffLogin(LoginRequest req) {
+        return withLockout(req.identifier(), () -> doStaffLogin(req));
+    }
+
+    private TokenResponse doStaffLogin(LoginRequest req) {
         StaffUser staff = findStaffByIdentifier(req.identifier());
         if (staff.getStatus() == StaffStatus.DISABLED) {
             throw new UnauthorizedException("Staff user is disabled");
@@ -214,10 +246,9 @@ public class AuthService {
     }
 
     private TokenResponse issueStaffToken(StaffUser staff) {
-        // Security-relevant roles are strictly binary: OWNER or STAFF. The Role catalogue
-        // (OWNER/MANAGER/CASHIER/...) still exists for descriptive/display purposes (see
-        // StaffMemberResponse), but authorization only ever cares whether this account has
-        // an OWNER role - RoleHierarchy (ROLE_OWNER > ROLE_STAFF) takes care of the rest.
+        // Roles are strictly binary: OWNER or STAFF (see VenueStaffService.ASSIGNABLE_ROLES) -
+        // authorization only ever cares whether this account has an OWNER role - RoleHierarchy
+        // (ROLE_OWNER > ROLE_STAFF) takes care of the rest.
         boolean isOwner = staff.getRoles().stream()
                 .anyMatch(r -> "OWNER".equalsIgnoreCase(r.getName()));
         List<String> roles = List.of(isOwner ? "ROLE_OWNER" : "ROLE_STAFF");

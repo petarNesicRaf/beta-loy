@@ -1,5 +1,6 @@
 package com.beta.loyalty.security.jwt;
 
+import com.beta.loyalty.observability.RequestLoggingFilter;
 import com.beta.loyalty.security.AuthPrincipal;
 import com.beta.loyalty.security.UserType;
 import io.jsonwebtoken.Claims;
@@ -7,6 +8,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -59,6 +61,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             var authentication = new UsernamePasswordAuthenticationToken(principal, null, authorities);
 
             SecurityContextHolder.getContext().setAuthentication(authentication);
+            // Tag every log line of the rest of this request with who is calling; the outermost
+            // RequestLoggingFilter clears these once the request completes.
+            MDC.put(RequestLoggingFilter.MDC_USER_ID, principal.userId().toString());
+            MDC.put(RequestLoggingFilter.MDC_USER_TYPE, principal.userType().name());
+            if (principal.tenantId() != null) {
+                MDC.put(RequestLoggingFilter.MDC_TENANT_ID, principal.tenantId().toString());
+            }
             filterChain.doFilter(request, response);
 
         } catch (Exception e) {

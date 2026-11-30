@@ -32,12 +32,18 @@ public class PlatformAdminSeeder implements ApplicationRunner {
     @Value("${app.platform.admin.email:admin@loyalty.platform}")
     private String adminEmail;
 
-    @Value("${app.platform.admin.password:Platform123!}")
+    @Value("${app.platform.admin.password:}")
     private String adminPassword;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        // never fall back to a hardcoded password - skip seeding instead
+        if (adminPassword == null || adminPassword.isBlank()) {
+            System.out.println("[SEED] PLATFORM_ADMIN_PASSWORD not set, skipping platform admin seeding");
+            return;
+        }
+
         Tenant platform = tenantRepository.findByNameIgnoreCase("Platform")
                 .orElseGet(() -> {
                     Tenant t = new Tenant();

@@ -18,6 +18,6 @@ public class Role extends BaseEntity {
     Tenant tenant;
 
     @Column(nullable = false, length = 80)
-    String name; // OWNER/MANAGER/CASHIER
+    String name; // OWNER/STAFF
 
 }
