@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="sr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google Login Test</title>
+  <!-- Dev-only helper: gets a real Google ID token in the browser so POST /api/v1/auth/google can be
+       tested without the mobile app. Serve it from http://localhost:5500 (see BACKEND_DOCUMENTATION 2.6). -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; color: #222; }
+    label { font-weight: 600; display: block; margin-top: 16px; }
+    input, textarea { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; padding: 8px; }
+    textarea { height: 110px; }
+    button { margin-top: 8px; padding: 8px 14px; cursor: pointer; }
+    .box { background: #f4f4f4; border-radius: 6px; padding: 12px; margin-top: 12px; white-space: pre-wrap; font-family: monospace; font-size: 13px; }
+    .err { color: #b00020; }
+    #gbtn { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Google Login Test</h1>
+
+  <label for="clientId">Web Client ID</label>
+  <input id="clientId" placeholder="xxxx.apps.googleusercontent.com">
+  <button id="apply">Primeni Client ID</button>
+
+  <div id="gbtn"></div>
+  <div id="status"></div>
+
+  <div id="result" hidden>
+    <label for="token">ID token (nalepi ga u Swagger: POST /api/v1/auth/google)</label>
+    <textarea id="token" readonly></textarea>
+    <button id="copy">Kopiraj ID token</button>
+    <label>Šta je u tokenu</label>
+    <div class="box" id="claims"></div>
+    <label>Isto preko komandne linije (Git Bash)</label>
+    <div class="box" id="curl"></div>
+  </div>
+
+  <script>
+    const DEFAULT_CLIENT_ID = '887682240217-ihn53iiblur52rvqoik52a3b48pld7do.apps.googleusercontent.com';
+    const $ = id => document.getElementById(id);
+
+    function savedClientId() {
+      try { return localStorage.getItem('googleClientId') || DEFAULT_CLIENT_ID; } catch { return DEFAULT_CLIENT_ID; }
+    }
+
+    function decodeJwtPayload(jwt) {
+      const b64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(decodeURIComponent(escape(atob(b64))));
+    }
+
+    function onCredential(response) {
+      const token = response.credential;
+      const c = decodeJwtPayload(token);
+      $('token').value = token;
+      $('claims').textContent =
+        `email:   ${c.email}\nname:    ${c.name}\nsub:     ${c.sub}\naud:     ${c.aud}\nistice:  ${new Date(c.exp * 1000).toLocaleTimeString()}`;
+      $('curl').textContent =
+        `curl -X POST http://localhost:8080/api/v1/auth/google \\\n  -H "Content-Type: application/json" \\\n  -d '{"idToken":"${token}"}'`;
+      $('result').hidden = false;
+      $('status').textContent = 'Token dobijen.';
+    }
+
+    function init() {
+      const clientId = $('clientId').value.trim();
+      if (!window.google || !google.accounts) { setTimeout(init, 200); return; }
+      try { localStorage.setItem('googleClientId', clientId); } catch {}
+      $('gbtn').innerHTML = '';
+      $('status').textContent = '';
+      google.accounts.id.initialize({ client_id: clientId, callback: onCredential });
+      google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with' });
+    }
+
+    $('clientId').value = savedClientId();
+    $('apply').onclick = init;
+    $('copy').onclick = () => { $('token').select(); navigator.clipboard.writeText($('token').value); $('copy').textContent = 'Kopirano'; };
+    if (location.protocol === 'file:') {
+      $('status').innerHTML = '<p class="err">Otvori stranicu preko http://localhost:5500, ne duplim klikom na fajl - Google ne radi sa file:// adresama.</p>';
+    } else {
+      window.addEventListener('load', init);
+    }
+  </script>
+</body>
+</html>

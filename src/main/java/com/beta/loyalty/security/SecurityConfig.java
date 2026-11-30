@@ -101,7 +101,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/auth/register", "/api/v1/auth/login",
                                 "/api/v1/auth/customer/login", "/api/v1/auth/staff/login",
-                                "/api/v1/auth/google", "/api/v1/auth/refresh"
+                                "/api/v1/auth/google", "/api/v1/auth/apple", "/api/v1/auth/apple/callback",
+                                "/api/v1/auth/refresh"
                         ).permitAll()
                         .requestMatchers("/api/v1/onboarding/**").hasRole("PLATFORM_ADMIN")
                         // Actuator: health stays open for probes, metrics (incl. rate-limit

@@ -150,9 +150,44 @@ POST /api/v1/auth/login
 POST /api/v1/auth/customer/login
 POST /api/v1/auth/staff/login
 POST /api/v1/auth/google
+POST /api/v1/auth/apple
+POST /api/v1/auth/apple/callback
 POST /api/v1/auth/refresh
 GET  /actuator/health
 ```
+
+### 2.6 Environments & login methods
+
+With no profile set the app runs as **`staging`** (`spring.profiles.default`, tests included), which
+for now is the local Postgres database `db_loyalty_staging`. `SPRING_PROFILES_ACTIVE=default` gives the
+plain local settings (`db_loyalty`, seed data); hosted servers set `SPRING_PROFILES_ACTIVE` and
+`SPRING_DATASOURCE_URL`. Each environment has its own DB, Redis, `JWT_SECRET` and `JWT_ISSUER`, so
+tokens never cross over.
+
+| | local (`default`) | `staging` | `prod` |
+|---|---|---|---|
+| JWT issuer (`JWT_ISSUER`) | `loyal-local` | `loyal-staging` | `loyal` |
+| Seed data (`app.seed.enabled`) | on | off | off |
+| Customer password register/login | on | on (`CUSTOMER_PASSWORD_LOGIN_ENABLED`) | **off** (`CUSTOMER_PASSWORD_LOGIN_ENABLED`) |
+| Swagger / `/v3/api-docs` | on | on | off |
+| Database | `db_loyalty` | `db_loyalty_staging` | `SPRING_DATASOURCE_URL` |
+| Logs | plain | plain (JSON under docker-compose) | JSON |
+
+Staff/owner password login is never affected. With customer password login off, `/register` and the
+customer branch of `/login` / `/customer/login` return `403`.
+
+| Env var | Meaning |
+|---|---|
+| `GOOGLE_CLIENT_IDS` | Comma-separated accepted `aud` of Google ID tokens (the Web client ID the apps pass as `serverClientId`). Required on staging/prod; empty = Google login off. |
+| `APPLE_CLIENT_IDS` | Comma-separated accepted `aud` of Apple tokens: iOS **bundle ID** and/or the **Services ID** used by the Android web flow. Empty = Apple login off. |
+| `APPLE_ANDROID_PACKAGE` | Android package the Apple web-flow callback redirects into. Empty = callback returns `404`. |
+
+**Existing local DBs only:** Hibernate created `customer_identities.provider` with a check constraint
+listing only `GOOGLE`, and `ddl-auto=update` never widens it. Run once before the first Apple login:
+```sql
+ALTER TABLE customer_identities DROP CONSTRAINT IF EXISTS customer_identities_provider_check;
+```
+(Fresh databases, e.g. staging/prod, get a constraint that already includes `APPLE`.)
 
 ---
 
@@ -186,6 +221,25 @@ Same body (`identifier` + `password`), restricted to one account type. Staff log
 { "idToken": "<Google ID token>" }
 ```
 Verifies the token server-side, logs in or creates the customer on first use.
+
+#### `POST /apple` → `200`
+```json
+{ "idToken": "<Apple identity token>", "nonce": "<raw nonce, optional>", "fullName": "Ana Anić" }
+```
+Verifies signature (Apple JWKS), `iss`, `aud` ∈ `APPLE_CLIENT_IDS`, `exp`. Logs in or creates the customer
+on first use, keyed by Apple `sub` (no linking by email; the email is often a private relay address).
+- `nonce`: the client sends `SHA-256(rawNonce)` (hex) to Apple and the **raw** value here. If the token
+  carries a nonce, this field is required and must match.
+- `fullName`: Apple gives the name to the client only on the very first authorization and never puts it
+  in the token, so forward it then; it is used only when the account is created.
+- `401` — invalid token, or Apple login not configured.
+
+#### `POST /apple/callback` (form-urlencoded, called by Apple)
+Redirect URI of the Sign in with Apple **web** flow (Android has no native SDK). Register
+`https://<api-host>/api/v1/auth/apple/callback` as the Return URL of the Services ID. The backend
+does not verify anything here. It answers `307` with
+`intent://callback?code=…&id_token=…&state=…&user=…#Intent;package=<APPLE_ANDROID_PACKAGE>;scheme=signinwithapple;end`,
+which hands the result back to the app, and the app then calls `POST /apple` with the `id_token`.
 
 #### `POST /refresh` → `200`
 ```json
@@ -1011,16 +1065,20 @@ Secrets come from environment variables (locally from the git-ignored `.env`, wh
 | `PLATFORM_ADMIN_PASSWORD` | Password of the seeded platform admin. **If unset, the admin is not seeded.** |
 | `SPRING_DATA_REDIS_HOST` | Redis host (default `localhost`) |
 | `RATELIMIT_TRUSTED_PROXY_HOPS` | See [Rate Limiting](#rate-limiting) |
+| `SPRING_PROFILES_ACTIVE` | Empty (local), `staging` or `prod`, see [2.6](#26-environments--login-methods) |
+| `JWT_ISSUER` | Overrides the per-profile issuer |
+| `CUSTOMER_PASSWORD_LOGIN_ENABLED` | Staging/prod override of customer password login |
+| `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `APPLE_ANDROID_PACKAGE` | Social login, see [2.6](#26-environments--login-methods) |
 
 Other key properties:
 
 | Property | Value |
 |----------|-------|
 | `spring.jpa.hibernate.ddl-auto` | `update` — schema follows the entities, **not for production** |
-| `spring.flyway.enabled` | `true`, but `db/migration` is empty, so Flyway does nothing yet |
+| `spring.flyway.enabled` | `true`, but Flyway does not run at all: Spring Boot 4 needs `spring-boot-starter-flyway` (only `flyway-core` is on the classpath), and `db/migration` is empty |
 | `app.jwt.access-token-expiry` / `refresh-token-expiry` | `3600` / `2592000` seconds |
 | `app.platform.admin.email` | `admin@loyalty.platform` |
-| `app.seed.enabled` | `true` — seeds dev tenants, venues, staff and a dev customer |
+| `app.seed.enabled` | `true` locally (seeds dev tenants, venues, staff and a dev customer), `false` on staging/prod |
 | `app.analytics.zone` | `Europe/Belgrade` |
 | `spring.servlet.multipart.max-file-size` | `5MB` |
 

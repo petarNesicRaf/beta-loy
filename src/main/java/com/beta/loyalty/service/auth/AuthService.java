@@ -1,6 +1,7 @@
 package com.beta.loyalty.service.auth;
 
 import com.beta.loyalty.exception.ConflictException;
+import com.beta.loyalty.exception.ForbiddenException;
 import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.security.AuthPrincipal;
 import com.beta.loyalty.security.CurrentUser;
@@ -14,7 +15,11 @@ import com.beta.loyalty.repository.auth.CustomerAuthRepository;
 import com.beta.loyalty.repository.auth.StaffAuthRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
 import com.beta.loyalty.security.OauthProvider;
+import com.beta.loyalty.security.AuthProperties;
+import com.beta.loyalty.security.VerifiedOidcUser;
+import com.beta.loyalty.security.apple.AppleIdTokenVerifierService;
 import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
+import com.beta.loyalty.dto.auth.AppleLoginRequest;
 import com.beta.loyalty.dto.auth.GoogleLoginRequest;
 import com.beta.loyalty.repository.auth.CustomerIdentityRepository;
 import com.beta.loyalty.exception.UnauthorizedException;
@@ -30,9 +35,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -50,6 +57,8 @@ public class AuthService {
     private final GoogleIdTokenVerifierService googleIdTokenVerifierService;
     private final RefreshTokenService refreshTokenService;
     private final LoginAttemptService loginAttemptService;
+    private final AppleIdTokenVerifierService appleIdTokenVerifierService;
+    private final AuthProperties authProperties;
 
     // --- Customer self-signup ---
 
@@ -58,6 +67,7 @@ public class AuthService {
     // by an owner via POST /api/venue/staff (VenueStaffService).
     @Transactional
     public TokenResponse register(RegisterRequest req) {
+        assertCustomerPasswordLoginEnabled();
         if (customerRepo.existsByEmailIgnoreCase(req.email())) {
             throw new ConflictException("Email already in use");
         }
@@ -99,6 +109,7 @@ public class AuthService {
             }
         }
 
+        assertCustomerPasswordLoginEnabled();
         Customer customer = findCustomerByIdentifier(req.identifier());
         if (customer.getStatus() == CustomerStatus.DISABLED) {
             throw new UnauthorizedException("Customer is disabled");
@@ -107,6 +118,14 @@ public class AuthService {
             throw new UnauthorizedException("Invalid credentials");
         }
         return issueCustomerToken(customer);
+    }
+
+    // Customers sign in with Google/Apple only where app.auth.customer-password-login-enabled is
+    // off (prod by default). Checked before any lookup, so it never hints at which accounts exist.
+    private void assertCustomerPasswordLoginEnabled() {
+        if (!authProperties.customerPasswordLoginEnabled()) {
+            throw new ForbiddenException("Password login is disabled for customers");
+        }
     }
 
     // Per-account brute-force lockout around every password login (see LoginAttemptService):
@@ -145,37 +164,44 @@ public class AuthService {
         return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), staff.getEmail(), null);
     }
 
-    // --- Existing split endpoints (kept for backward compatibility) ---
+    // --- Social login (customers only): the provider proves identity, we issue our own JWT ---
 
-    public TokenResponse customerGoogleLogin(GoogleLoginRequest req){
+    @Transactional
+    public TokenResponse customerGoogleLogin(GoogleLoginRequest req) {
         var oidc = googleIdTokenVerifierService.verify(req.idToken());
+        return customerSocialLogin(OauthProvider.GOOGLE, oidc, oidc.fullName());
+    }
 
-        var existing = customerIdentityRepository.findByProviderAndProviderSubject(
-                OauthProvider.GOOGLE,
-                oidc.subject()
-        );
+    @Transactional
+    public TokenResponse customerAppleLogin(AppleLoginRequest req) {
+        var oidc = appleIdTokenVerifierService.verify(req.idToken(), req.nonce());
+        // Apple never puts the name in the token - only the client sees it, on first sign-in.
+        return customerSocialLogin(OauthProvider.APPLE, oidc, req.fullName());
+    }
+
+    // Logs in the customer linked to (provider, sub), or signs one up on first use. Deliberately
+    // no linking by email: Apple often hands out relay addresses, and a matching email from one
+    // provider is not proof of owning a password account.
+    private TokenResponse customerSocialLogin(OauthProvider provider, VerifiedOidcUser oidc, String fullName) {
+        var existing = customerIdentityRepository.findByProviderAndProviderSubject(provider, oidc.subject());
         Customer customer;
         if (existing.isPresent()) {
             customer = existing.get().getCustomer();
         } else {
-            // 2) "Signup" on first login
             customer = new Customer();
             customer.setStatus(CustomerStatus.ACTIVE);
-
-            // Optional fields (depends on your Customer entity)
+            customer.setUsername(generateUsername(oidc.email(), fullName));
             if (oidc.email() != null && !oidc.email().isBlank()) {
                 customer.setEmail(oidc.email());
             }
-
-            if (oidc.fullName() != null && !oidc.fullName().isBlank()) {
-                customer.setDisplayName(oidc.fullName());
+            if (fullName != null && !fullName.isBlank()) {
+                customer.setDisplayName(fullName.trim());
             }
-
             customer = customerRepo.save(customer);
 
             var ident = new CustomerIdentity();
             ident.setCustomer(customer);
-            ident.setProvider(OauthProvider.GOOGLE);
+            ident.setProvider(provider);
             ident.setProviderSubject(oidc.subject());
             ident.setEmail(oidc.email());
             customerIdentityRepository.save(ident);
@@ -188,11 +214,30 @@ public class AuthService {
         return issueCustomerToken(customer);
     }
 
+    // Social signups have no chosen username, but it is mandatory and unique - derive one from the
+    // email's local part (or the name), in the same shape /register enforces (3-32 chars of
+    // [a-z0-9_]), adding a random suffix until it is free. The customer can rename it later.
+    private String generateUsername(String email, String fullName) {
+        String source = email != null && email.contains("@") ? email.substring(0, email.indexOf('@')) : fullName;
+        String base = source == null ? "" : source.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "");
+        if (base.length() < 3) base = "user";
+        if (base.length() > 24) base = base.substring(0, 24);
+        if (!customerRepo.existsByUsernameIgnoreCase(base)) return base;
+        var random = ThreadLocalRandom.current();
+        while (true) {
+            String candidate = base + "_" + random.nextInt(1000, 10_000_000);
+            if (!customerRepo.existsByUsernameIgnoreCase(candidate)) return candidate;
+        }
+    }
+
+    // --- Existing split endpoints (kept for backward compatibility) ---
+
     public TokenResponse customerLogin(LoginRequest req) {
         return withLockout(req.identifier(), () -> doCustomerLogin(req));
     }
 
     private TokenResponse doCustomerLogin(LoginRequest req) {
+        assertCustomerPasswordLoginEnabled();
         Customer customer = findCustomerByIdentifier(req.identifier());
         if (customer.getStatus() == CustomerStatus.DISABLED) {
             throw new UnauthorizedException("Customer is disabled");

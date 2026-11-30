@@ -16,7 +16,9 @@ import com.beta.loyalty.domain.RefreshToken;
 import com.beta.loyalty.repository.auth.CustomerIdentityRepository;
 import com.beta.loyalty.repository.auth.StaffAuthRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.security.AuthProperties;
 import com.beta.loyalty.security.UserType;
+import com.beta.loyalty.security.apple.AppleIdTokenVerifierService;
 import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
 import com.beta.loyalty.security.jwt.JwtProperties;
 import com.beta.loyalty.security.jwt.JwtService;
@@ -78,7 +80,8 @@ public class AuthSteps {
 
         authService = new AuthService(customerRepo, staffRepo, venueStaffAssignmentRepository, passwordEncoder,
                 jwtService, jwtProps, customerIdentityRepo, googleVerifier, refreshTokenService,
-                mock(LoginAttemptService.class));
+                mock(LoginAttemptService.class), mock(AppleIdTokenVerifierService.class),
+                new AuthProperties(true, null, null));
 
         tokenResponse = null;
     }

@@ -9,21 +9,30 @@ import com.beta.loyalty.domain.Venue;
 import com.beta.loyalty.domain.VenueStaffAssignment;
 import com.beta.loyalty.domain.enums.CustomerStatus;
 import com.beta.loyalty.domain.enums.StaffStatus;
+import com.beta.loyalty.domain.CustomerIdentity;
+import com.beta.loyalty.dto.auth.AppleLoginRequest;
+import com.beta.loyalty.dto.auth.GoogleLoginRequest;
 import com.beta.loyalty.dto.auth.LoginRequest;
 import com.beta.loyalty.dto.auth.RegisterRequest;
 import com.beta.loyalty.dto.auth.TokenResponse;
 import com.beta.loyalty.exception.ConflictException;
+import com.beta.loyalty.exception.ForbiddenException;
 import com.beta.loyalty.exception.UnauthorizedException;
 import com.beta.loyalty.repository.auth.CustomerAuthRepository;
 import com.beta.loyalty.repository.auth.CustomerIdentityRepository;
 import com.beta.loyalty.repository.auth.StaffAuthRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.security.AuthProperties;
+import com.beta.loyalty.security.OauthProvider;
 import com.beta.loyalty.security.UserType;
+import com.beta.loyalty.security.VerifiedOidcUser;
+import com.beta.loyalty.security.apple.AppleIdTokenVerifierService;
 import com.beta.loyalty.security.google.GoogleIdTokenVerifierService;
 import com.beta.loyalty.security.jwt.JwtProperties;
 import com.beta.loyalty.security.jwt.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.HashSet;
@@ -56,6 +65,11 @@ class AuthServiceLoginTest {
     private PasswordEncoder passwordEncoder;
     private RefreshTokenService refreshTokenService;
     private LoginAttemptService loginAttemptService;
+    private CustomerIdentityRepository customerIdentityRepository;
+    private AppleIdTokenVerifierService appleIdTokenVerifierService;
+    private JwtService jwtService;
+    private JwtProperties jwtProps;
+    private GoogleIdTokenVerifierService googleIdTokenVerifierService;
     private AuthService authService;
 
     @BeforeEach
@@ -64,10 +78,11 @@ class AuthServiceLoginTest {
         staffRepo = mock(StaffAuthRepository.class);
         assignmentRepository = mock(VenueStaffAssignmentRepository.class);
         passwordEncoder = mock(PasswordEncoder.class);
-        JwtService jwtService = mock(JwtService.class);
-        JwtProperties jwtProps = mock(JwtProperties.class);
-        CustomerIdentityRepository customerIdentityRepository = mock(CustomerIdentityRepository.class);
-        GoogleIdTokenVerifierService googleIdTokenVerifierService = mock(GoogleIdTokenVerifierService.class);
+        jwtService = mock(JwtService.class);
+        jwtProps = mock(JwtProperties.class);
+        customerIdentityRepository = mock(CustomerIdentityRepository.class);
+        googleIdTokenVerifierService = mock(GoogleIdTokenVerifierService.class);
+        appleIdTokenVerifierService = mock(AppleIdTokenVerifierService.class);
         refreshTokenService = mock(RefreshTokenService.class);
         loginAttemptService = mock(LoginAttemptService.class);
 
@@ -79,9 +94,13 @@ class AuthServiceLoginTest {
         mockRt.setToken(UUID.randomUUID());
         when(refreshTokenService.create(any(), any(UserType.class), any(), any(), any())).thenReturn(mockRt);
 
-        authService = new AuthService(customerRepo, staffRepo, assignmentRepository, passwordEncoder,
+        authService = authServiceWith(new AuthProperties(true, null, null));
+    }
+
+    private AuthService authServiceWith(AuthProperties authProperties) {
+        return new AuthService(customerRepo, staffRepo, assignmentRepository, passwordEncoder,
                 jwtService, jwtProps, customerIdentityRepository, googleIdTokenVerifierService, refreshTokenService,
-                loginAttemptService);
+                loginAttemptService, appleIdTokenVerifierService, authProperties);
     }
 
     // --- register: always customer ---
@@ -327,5 +346,99 @@ class AuthServiceLoginTest {
 
         verify(loginAttemptService).reset("ok@example.com");
         verify(loginAttemptService, never()).recordFailure(any());
+    }
+
+    // --- customer password login switched off (prod default) ---
+
+    @Test
+    void passwordLoginDisabled_rejectsCustomerRegisterAndLogin_butNotStaff() {
+        AuthService prodAuth = authServiceWith(new AuthProperties(false, null, null));
+        when(staffRepo.findByEmailIgnoreCase("cust@example.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> prodAuth.register(new RegisterRequest("cust@example.com", "cust", "Password123!")))
+                .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> prodAuth.login(new LoginRequest("cust@example.com", "Password123!")))
+                .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> prodAuth.customerLogin(new LoginRequest("cust@example.com", "Password123!")))
+                .isInstanceOf(ForbiddenException.class);
+        verify(customerRepo, never()).findByEmailIgnoreCase(any());
+        verify(customerRepo, never()).save(any());
+
+        // Staff are unaffected: the unified login still resolves them.
+        StaffUser staff = staffUser(tenant(), "owner@example.com", "hash", "OWNER");
+        when(staffRepo.findByEmailIgnoreCase("owner@example.com")).thenReturn(Optional.of(staff));
+        when(passwordEncoder.matches("pw", "hash")).thenReturn(true);
+
+        TokenResponse resp = prodAuth.login(new LoginRequest("owner@example.com", "pw"));
+        assertThat(resp.roles()).containsExactly("ROLE_OWNER");
+    }
+
+    // --- Apple login ---
+
+    @Test
+    void appleLogin_firstTime_createsCustomerWithNameFromRequestAndLinksIdentity() {
+        when(appleIdTokenVerifierService.verify("apple-token", "raw-nonce"))
+                .thenReturn(new VerifiedOidcUser("apple-sub", "x@privaterelay.appleid.com", null));
+        when(customerIdentityRepository.findByProviderAndProviderSubject(OauthProvider.APPLE, "apple-sub"))
+                .thenReturn(Optional.empty());
+        when(customerRepo.save(any(Customer.class))).thenAnswer(inv -> {
+            Customer c = inv.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        TokenResponse resp = authService.customerAppleLogin(new AppleLoginRequest("apple-token", "raw-nonce", " Ana Anic "));
+
+        assertThat(resp.roles()).containsExactly("ROLE_CUSTOMER");
+        ArgumentCaptor<Customer> customer = ArgumentCaptor.forClass(Customer.class);
+        verify(customerRepo).save(customer.capture());
+        assertThat(customer.getValue().getDisplayName()).isEqualTo("Ana Anic");
+        assertThat(customer.getValue().getEmail()).isEqualTo("x@privaterelay.appleid.com");
+        // "x" is too short for a username, so the fallback base is used.
+        assertThat(customer.getValue().getUsername()).isEqualTo("user");
+        ArgumentCaptor<CustomerIdentity> identity = ArgumentCaptor.forClass(CustomerIdentity.class);
+        verify(customerIdentityRepository).save(identity.capture());
+        assertThat(identity.getValue().getProvider()).isEqualTo(OauthProvider.APPLE);
+        assertThat(identity.getValue().getProviderSubject()).isEqualTo("apple-sub");
+    }
+
+    @Test
+    void appleLogin_existingIdentity_logsInSameCustomer_andWorksWithPasswordLoginDisabled() {
+        AuthService prodAuth = authServiceWith(new AuthProperties(false, null, null));
+        Customer existing = new Customer();
+        existing.setId(UUID.randomUUID());
+        existing.setStatus(CustomerStatus.ACTIVE);
+        CustomerIdentity ident = new CustomerIdentity();
+        ident.setCustomer(existing);
+        when(appleIdTokenVerifierService.verify("apple-token", null))
+                .thenReturn(new VerifiedOidcUser("apple-sub", null, null));
+        when(customerIdentityRepository.findByProviderAndProviderSubject(OauthProvider.APPLE, "apple-sub"))
+                .thenReturn(Optional.of(ident));
+
+        TokenResponse resp = prodAuth.customerAppleLogin(new AppleLoginRequest("apple-token", null, null));
+
+        assertThat(resp.userId()).isEqualTo(existing.getId());
+        verify(customerRepo, never()).save(any());
+    }
+
+    @Test
+    void googleLogin_firstTime_derivesUniqueUsernameFromEmail() {
+        when(googleIdTokenVerifierService.verify("google-token"))
+                .thenReturn(new VerifiedOidcUser("google-sub", "Petar.Nesic@gmail.com", "Petar Nesic"));
+        when(customerIdentityRepository.findByProviderAndProviderSubject(OauthProvider.GOOGLE, "google-sub"))
+                .thenReturn(Optional.empty());
+        when(customerRepo.existsByUsernameIgnoreCase("petarnesic")).thenReturn(true);
+        when(customerRepo.save(any(Customer.class))).thenAnswer(inv -> {
+            Customer c = inv.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        authService.customerGoogleLogin(new GoogleLoginRequest("google-token"));
+
+        ArgumentCaptor<Customer> customer = ArgumentCaptor.forClass(Customer.class);
+        verify(customerRepo).save(customer.capture());
+        assertThat(customer.getValue().getUsername()).matches("petarnesic_[0-9]+").hasSizeLessThanOrEqualTo(32);
+        assertThat(customer.getValue().getDisplayName()).isEqualTo("Petar Nesic");
     }
 }
