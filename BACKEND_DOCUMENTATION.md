@@ -320,25 +320,41 @@ See [enums](#4-data-models--enums) for `type` / `sourceType` values.
 Base path: `/api/v1/customer/receipts`
 
 #### `POST /claim` — scan a receipt and earn points → `200`
+**Normal flow (fiscal QR code):** the app sends only the venue and the link from the receipt's QR code.
+```json
+{ "venueId": "uuid", "qrRaw": "https://suf.purs.gov.rs/v/?vl=..." }
+```
+The backend fetches the receipt from the Tax Administration (`SufFiscalReceiptClient`, the same link
+requested with `Accept: application/json`) and takes PIB, total, time (`sdcTime`) and receipt number
+(`invoiceNumber`, stored as `externalReceiptId`) from there. Client-sent `pib`/`amount`/`issuedAt`/
+`currency`/`externalReceiptId` are ignored. Only the `vl` parameter of the link is used; the request
+always goes to `https://suf.purs.gov.rs/v/`.
+
+Rejected with `400`: not a SUF link, receipt unknown to SUF, `isValid: false`, not a normal sale (refund,
+copy, pro-forma, training, advance), PIB not matching the venue. `409`: receipt older than
+`app.receipts.max-age-hours` (default 72), or the venue has no PIB. `502`: SUF unreachable (retry later).
+
+**Manual entry (local dev / tests only, `app.receipts.manual-entry-enabled`, off on staging/prod):**
 ```json
 {
   "venueId": "uuid",
   "pib": "123456789",
-  "qrRaw": "raw QR string (optional)",
   "issuedAt": "2025-07-14T12:00:00Z",
   "amount": 1500.00,
   "currency": "RSD",
   "externalReceiptId": "EXT-001 (optional)"
 }
 ```
+When disabled, a request without a SUF `qrRaw` gets `400 "Scan the QR code on the fiscal receipt"`.
+
 - `amount` is a decimal in **whole currency units** (dinars, not para).
 - `pib` must match the venue's PIB (non-digits are stripped before comparing).
+- `/claim/split` and `/claim/split/equal` accept `qrRaw` the same way.
 - Response:
 ```json
 { "receiptId": "uuid", "claimId": "uuid", "status": "FINALIZED", "pointsEarned": 15 }
 ```
-- `400` — validation, PIB mismatch. `409` — the venue has no PIB configured.
-- **Already-claimed receipt:** returns `200` with `pointsEarned: 0` and the existing claim — not an
+- **Already-claimed receipt:** returns `200` with `pointsEarned: 0` and the existing claim, not an
   error (see [Known Gaps](#13-known-gaps--todos)).
 
 #### `GET /api/v1/customer/receipts` → paginated `CustomerReceiptClaimResponse`
@@ -1068,6 +1084,7 @@ Secrets come from environment variables (locally from the git-ignored `.env`, wh
 | `SPRING_PROFILES_ACTIVE` | Empty (local), `staging` or `prod`, see [2.6](#26-environments--login-methods) |
 | `JWT_ISSUER` | Overrides the per-profile issuer |
 | `CUSTOMER_PASSWORD_LOGIN_ENABLED` | Staging/prod override of customer password login |
+| `RECEIPT_MANUAL_ENTRY_ENABLED` | Staging/prod override: allow typed-in receipts without a fiscal QR code (default `false`) |
 | `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `APPLE_ANDROID_PACKAGE` | Social login, see [2.6](#26-environments--login-methods) |
 
 Other key properties:

@@ -3,6 +3,7 @@ package com.beta.loyalty.config;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import org.springframework.context.annotation.Configuration;
 
@@ -12,7 +13,9 @@ import org.springframework.context.annotation.Configuration;
                 title = "Loyalty API",
                 version = "v1",
                 description = "Backend API for Loyalty app (customers, venues, receipts, points, friends)"
-        )
+        ),
+        // Without this Swagger UI never attaches the token from "Authorize" to any request.
+        security = @SecurityRequirement(name = "bearerAuth")
 )
 @SecurityScheme(
         name = "bearerAuth",

@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.FieldError;
@@ -35,6 +36,14 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiError badRequest(IllegalArgumentException ex) {
         return new ApiError(ex.getMessage(), 400, OffsetDateTime.now());
+    }
+
+    // 400 — body is not valid JSON or doesn't fit the DTO (e.g. a line break inside a string,
+    // wrong type). The parser's message may echo request content, so it is not returned.
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError unreadableBody(HttpMessageNotReadableException ex) {
+        return new ApiError("Malformed request body", 400, OffsetDateTime.now());
     }
 
     // 400 — @Valid on @RequestBody failed
@@ -102,6 +111,13 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public ApiError conflict(ConflictException ex) {
         return new ApiError(ex.getMessage(), 409, OffsetDateTime.now());
+    }
+
+    // 502 — an upstream service (e.g. fiscal receipt verification) failed; client may retry
+    @ExceptionHandler(ExternalServiceException.class)
+    @ResponseStatus(HttpStatus.BAD_GATEWAY)
+    public ApiError badGateway(ExternalServiceException ex) {
+        return new ApiError(ex.getMessage(), 502, OffsetDateTime.now());
     }
 
     // 500 — unexpected error; log full trace internally, return generic message to client

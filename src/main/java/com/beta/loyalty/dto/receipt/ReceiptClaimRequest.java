@@ -1,8 +1,8 @@
 package com.beta.loyalty.dto.receipt;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -12,18 +12,19 @@ public record ReceiptClaimRequest(
         @NotNull
         UUID venueId,
 
-        @NotBlank
         String pib,
 
+        // Link from the fiscal receipt's QR code (https://suf.purs.gov.rs/v/?vl=...). When present,
+        // the receipt is fetched from the Tax Administration and pib/issuedAt/amount/currency/
+        // externalReceiptId are ignored - those are only for manual entry (dev/tests).
+        @Size(max = 2048)
         String qrRaw,
 
-        @NotNull
         OffsetDateTime issuedAt,
 
-        @NotNull @Positive
+        @Positive
         BigDecimal amount,
 
-        @NotBlank
         String currency,
 
         String externalReceiptId

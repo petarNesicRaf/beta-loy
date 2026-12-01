@@ -2,7 +2,6 @@ package com.beta.loyalty.dto.receipt;
 
 import com.beta.loyalty.domain.enums.ShareType;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -17,18 +16,19 @@ public record ReceiptClaimSplitRequest(
         @NotNull
         UUID venueId,
 
-        @NotBlank
         String pib,
 
+        // Link from the fiscal receipt's QR code (https://suf.purs.gov.rs/v/?vl=...). When present,
+        // the receipt is fetched from the Tax Administration and pib/issuedAt/amount/currency/
+        // externalReceiptId are ignored - those are only for manual entry (dev/tests).
+        @Size(max = 2048)
         String qrRaw,
 
-        @NotNull
         OffsetDateTime issuedAt,
 
-        @NotNull @Positive
+        @Positive
         BigDecimal amount,
 
-        @NotBlank
         String currency,
 
         String externalReceiptId,

@@ -59,6 +59,7 @@ public class ReceiptClaimService {
     private final VenueRepository venueRepository;
     private final PointsService pointsService;
     private final PointsRuleRepository pointsRuleRepository;
+    private final ReceiptDataResolver receiptDataResolver;
 
     //scan tj ulazna tacka za racune
     //pravi racun, pravi claim,
@@ -67,27 +68,19 @@ public class ReceiptClaimService {
     public ReceiptClaimResponse claimIndividual(ReceiptClaimRequest req) {
         UUID customerId = CurrentUser.requirePrincipal().userId();
 
-        if (req.amount() == null || req.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("amount must be > 0");
-        }
-        if (req.currency() == null || req.currency().isBlank()) {
-            throw new IllegalArgumentException("currency is required");
-        }
-        if (req.issuedAt() == null) {
-            throw new IllegalArgumentException("issuedAt is required");
-        }
         if (req.venueId() == null) {
             throw new IllegalArgumentException("venueId is required");
         }
-        if (req.pib() == null || req.pib().isBlank()) {
-            throw new IllegalArgumentException("pib is required");
-        }
+
+        // QR kod -> racun se svlaci sa SUF-a (poreska uprava); bez QR koda samo rucni unos (dev)
+        var data = receiptDataResolver.resolve(req.qrRaw(), req.pib(), req.issuedAt(), req.amount(),
+                req.currency(), req.externalReceiptId());
 
         // References (fast)
         Customer customerRef = customerAuthRepository.getReferenceById(customerId);
         Venue venueRef = venueRepository.getReferenceById(req.venueId());
         String venuePib = normalizePib(venueRef.getPib());
-        String reqPib   = normalizePib(req.pib());
+        String reqPib   = normalizePib(data.pib());
 
         if (venuePib == null || venuePib.isBlank()) {
             throw new com.beta.loyalty.exception.ConflictException("Venue PIB is not configured");
@@ -98,18 +91,11 @@ public class ReceiptClaimService {
         }
 
         // 1) compute receipt hash
-        String receiptHash = ReceiptHashing.sha256ReceiptHash(
-                venueRef.getId(),
-                req.externalReceiptId(),
-                req.qrRaw(),
-                req.issuedAt().toInstant().toString(),
-                req.amount().stripTrailingZeros().toPlainString(),
-                req.currency()
-        );
+        String receiptHash = receiptHash(venueRef, data);
 
         // ako racun ne postoji u bazi insertuje ga, u suprotnom je zakljucan
-        Receipt receipt = lockOrCreateReceipt(venueRef, req.externalReceiptId(), req.issuedAt(),
-                req.amount(), req.currency(), receiptHash);
+        Receipt receipt = lockOrCreateReceipt(venueRef, data.externalReceiptId(), data.issuedAt(),
+                data.amount(), data.currency(), receiptHash);
 
         ReceiptClaim claim = lockOrCreateClaim(customerRef, venueRef, receipt);
 
@@ -120,7 +106,7 @@ public class ReceiptClaimService {
             return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), 0L);
         }
 
-        long points = calculatePoints(req.amount(), venueRef.getId());
+        long points = calculatePoints(data.amount(), venueRef.getId());
 
         claim.setCalculatedPointsTotal(points);
 
@@ -138,6 +124,17 @@ public class ReceiptClaimService {
         );
 
         return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), points);
+    }
+
+    private static String receiptHash(Venue venueRef, ReceiptDataResolver.VerifiedReceiptData data) {
+        return ReceiptHashing.sha256ReceiptHash(
+                venueRef.getId(),
+                data.externalReceiptId(),
+                data.qrRaw(),
+                data.issuedAt().toInstant().toString(),
+                data.amount().stripTrailingZeros().toPlainString(),
+                data.currency()
+        );
     }
 
     private Receipt lockOrCreateReceipt(Venue venueRef, String externalReceiptId, OffsetDateTime issuedAt,
@@ -228,20 +225,8 @@ public class ReceiptClaimService {
     public ReceiptClaimSplitResponse claimSplit(ReceiptClaimSplitRequest req) {
         UUID initiatorId = CurrentUser.requirePrincipal().userId();
 
-        if (req.amount() == null || req.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("amount must be > 0");
-        }
-        if (req.currency() == null || req.currency().isBlank()) {
-            throw new IllegalArgumentException("currency is required");
-        }
-        if (req.issuedAt() == null) {
-            throw new IllegalArgumentException("issuedAt is required");
-        }
         if (req.venueId() == null) {
             throw new IllegalArgumentException("venueId is required");
-        }
-        if (req.pib() == null || req.pib().isBlank()) {
-            throw new IllegalArgumentException("pib is required");
         }
 
         // De-dup participants and drop the initiator if they listed themselves - their share
@@ -268,10 +253,14 @@ public class ReceiptClaimService {
             }
         }
 
+        // Cheap local checks (participants, friendships) are done above - only now call SUF.
+        var data = receiptDataResolver.resolve(req.qrRaw(), req.pib(), req.issuedAt(), req.amount(),
+                req.currency(), req.externalReceiptId());
+
         Customer initiatorRef = customerAuthRepository.getReferenceById(initiatorId);
         Venue venueRef = venueRepository.getReferenceById(req.venueId());
         String venuePib = normalizePib(venueRef.getPib());
-        String reqPib = normalizePib(req.pib());
+        String reqPib = normalizePib(data.pib());
 
         if (venuePib == null || venuePib.isBlank()) {
             throw new ConflictException("Venue PIB is not configured");
@@ -280,21 +269,14 @@ public class ReceiptClaimService {
             throw new IllegalArgumentException("Receipt PIB does not match venue");
         }
 
-        String receiptHash = ReceiptHashing.sha256ReceiptHash(
-                venueRef.getId(),
-                req.externalReceiptId(),
-                req.qrRaw(),
-                req.issuedAt().toInstant().toString(),
-                req.amount().stripTrailingZeros().toPlainString(),
-                req.currency()
-        );
+        String receiptHash = receiptHash(venueRef, data);
 
-        Receipt receipt = lockOrCreateReceipt(venueRef, req.externalReceiptId(), req.issuedAt(),
-                req.amount(), req.currency(), receiptHash);
+        Receipt receipt = lockOrCreateReceipt(venueRef, data.externalReceiptId(), data.issuedAt(),
+                data.amount(), data.currency(), receiptHash);
 
         ReceiptClaim claim = createSplitClaim(initiatorRef, venueRef, receipt);
 
-        long totalPoints = calculatePoints(req.amount(), venueRef.getId());
+        long totalPoints = calculatePoints(data.amount(), venueRef.getId());
         claim.setCalculatedPointsTotal(totalPoints);
 
         List<ReceiptClaimAllocation> allocations = new ArrayList<>();

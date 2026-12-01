@@ -1,5 +1,9 @@
 package com.beta.loyalty.cucumber.steps;
 
+import com.beta.loyalty.config.ReceiptProperties;
+import com.beta.loyalty.service.receipt.ReceiptDataResolver;
+import com.beta.loyalty.service.receipt.fiscal.SufFiscalReceiptClient;
+import java.time.Clock;
 import com.beta.loyalty.cucumber.ScenarioContext;
 import com.beta.loyalty.domain.Customer;
 import com.beta.loyalty.domain.Receipt;
@@ -67,7 +71,8 @@ public class ReceiptClaimSteps {
         pointsRuleRepository = mock(PointsRuleRepository.class);
 
         receiptClaimService = new ReceiptClaimService(receiptRepository, claimRepository, allocationRepository,
-                customerAuthRepository, friendshipRepository, venueRepository, pointsService, pointsRuleRepository);
+                customerAuthRepository, friendshipRepository, venueRepository, pointsService, pointsRuleRepository,
+                new ReceiptDataResolver(mock(SufFiscalReceiptClient.class), new ReceiptProperties(true, 72), Clock.systemUTC()));
 
         customerId = null;
         claimResponse = null;
