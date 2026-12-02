@@ -20,7 +20,10 @@ import java.util.List;
                 @Index(name = "ix_customers_display_name", columnList = "displayName")
         },
         uniqueConstraints = {
-                @UniqueConstraint(name = "ux_customers_username", columnNames = {"username"})
+                @UniqueConstraint(name = "ux_customers_username", columnNames = {"username"}),
+                // Phone is a login identifier; the many NULLs (customers without a phone) are
+                // treated as distinct by Postgres, so only real numbers must be unique.
+                @UniqueConstraint(name = "ux_customers_phone", columnNames = {"phone"})
         })
 public class Customer extends BaseEntity {
     @Column(length = 320)

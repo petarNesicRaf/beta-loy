@@ -20,6 +20,13 @@ import java.util.List;
                 @UniqueConstraint(
                         name = "ux_receipt_venue_hash",
                         columnNames = {"venue_id", "receipt_hash"}
+                ),
+                // Fiscal invoice number is globally unique (Postgres treats the many NULLs from
+                // manual dev entries as distinct, so they don't collide). Blocks claiming the same
+                // receipt at another venue of the same chain.
+                @UniqueConstraint(
+                        name = "ux_receipt_external_id",
+                        columnNames = {"external_receipt_id"}
                 )
         })
 public class Receipt extends TenantOwnedEntity {

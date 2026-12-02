@@ -126,8 +126,14 @@ public class ReceiptClaimService {
 
     private Receipt lockOrCreateReceipt(Venue venueRef, String externalReceiptId, OffsetDateTime issuedAt,
                                          BigDecimal amount, String currency, String receiptHash) {
-        var locked = receiptRepository.findForUpdate(venueRef.getId(), receiptHash);
-        if (locked.isPresent()) return locked.get();
+        // A fiscal receipt has a globally-unique invoice number - dedup on it across ALL venues so
+        // a chain's shared PIB can't be used to claim the same receipt once per location. Manual
+        // entries (dev only) have no invoice number and fall back to the per-venue hash.
+        boolean hasInvoiceNo = externalReceiptId != null && !externalReceiptId.isBlank();
+        var existing = hasInvoiceNo
+                ? receiptRepository.findByExternalReceiptIdForUpdate(externalReceiptId)
+                : receiptRepository.findForUpdate(venueRef.getId(), receiptHash);
+        if (existing.isPresent()) return existing.get();
 
         try {
             Receipt created = new Receipt();
@@ -143,13 +149,19 @@ public class ReceiptClaimService {
 
             receiptRepository.saveAndFlush(created);
 
-            return receiptRepository.findForUpdate(venueRef.getId(), receiptHash)
+            return reloadReceipt(hasInvoiceNo, externalReceiptId, venueRef.getId(), receiptHash)
                     .orElseThrow(() -> new IllegalStateException("Receipt created but not found"));
         } catch (DataIntegrityViolationException e) {
-            // Someone else inserted it concurrently
-            return receiptRepository.findForUpdate(venueRef.getId(), receiptHash)
+            // Someone else (or another venue of the same chain) inserted it concurrently
+            return reloadReceipt(hasInvoiceNo, externalReceiptId, venueRef.getId(), receiptHash)
                     .orElseThrow(() -> new IllegalStateException("Receipt exists but not found"));
         }
+    }
+
+    private Optional<Receipt> reloadReceipt(boolean hasInvoiceNo, String externalReceiptId, UUID venueId, String hash) {
+        return hasInvoiceNo
+                ? receiptRepository.findByExternalReceiptIdForUpdate(externalReceiptId)
+                : receiptRepository.findForUpdate(venueId, hash);
     }
 
     private ReceiptClaim lockOrCreateClaim(Customer customerRef, Venue venueRef, Receipt receipt) {

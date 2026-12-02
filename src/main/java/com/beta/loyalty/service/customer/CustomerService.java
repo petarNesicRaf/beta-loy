@@ -55,7 +55,15 @@ public class CustomerService {
             c.setUsername(req.username());
         }
         if (req.displayName() != null) c.setDisplayName(req.displayName());
-        if (req.phone() != null) c.setPhone(req.phone());
+        if (req.phone() != null) {
+            // Phone is a login identifier (AuthService.findByPhone), so it must be unique - a
+            // duplicate would make login by that number ambiguous. Blank clears it.
+            String phone = req.phone().isBlank() ? null : req.phone().trim();
+            if (phone != null && customerRepository.existsByPhoneAndIdNot(phone, customerId)) {
+                throw new ConflictException("Phone number already in use");
+            }
+            c.setPhone(phone);
+        }
 
         return CustomerMeResponse.from(customerRepository.save(c));
     }

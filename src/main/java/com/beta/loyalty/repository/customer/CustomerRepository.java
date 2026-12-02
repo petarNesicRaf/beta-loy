@@ -14,6 +14,9 @@ import java.util.UUID;
 public interface CustomerRepository extends JpaRepository<Customer, UUID> {
     Optional<Customer> findByUsernameIgnoreCase(String username);
 
+    // Phone doubles as a login identifier, so it must stay unique across customers.
+    boolean existsByPhoneAndIdNot(String phone, UUID id);
+
     @Query("""
       select c from Customer c
       where lower(c.username) like lower(concat(:q, '%'))

@@ -21,6 +21,13 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
     """)
     Optional<Receipt> findForUpdate(@Param("venueId") UUID venueId, @Param("hash") String hash);
 
+    // Global dedup for fiscal receipts: the invoice number (requestedBy-signedBy-counter) is unique
+    // across the whole Tax Administration, so the same receipt can't be claimed again at another
+    // venue of the same chain (which would share the company PIB). See ReceiptClaimService.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Receipt r where r.externalReceiptId = :ext")
+    Optional<Receipt> findByExternalReceiptIdForUpdate(@Param("ext") String ext);
+
     @Query("select r from Receipt r where r.venue.id = :venueId and r.tenantId = :tenantId order by r.issuedAt desc")
     Page<Receipt> findByVenueIdAndTenantId(
             @Param("venueId") UUID venueId,
