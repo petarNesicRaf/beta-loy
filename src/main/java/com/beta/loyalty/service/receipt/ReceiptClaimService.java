@@ -10,6 +10,7 @@ import com.beta.loyalty.domain.enums.LedgerSourceType;
 import com.beta.loyalty.domain.enums.ReceiptClaimStatus;
 import com.beta.loyalty.domain.enums.ReceiptStatus;
 import com.beta.loyalty.domain.enums.ShareType;
+import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.domain.Receipt;
 import com.beta.loyalty.domain.ReceiptClaim;
 import com.beta.loyalty.domain.Venue;
@@ -68,27 +69,13 @@ public class ReceiptClaimService {
     public ReceiptClaimResponse claimIndividual(ReceiptClaimRequest req) {
         UUID customerId = CurrentUser.requirePrincipal().userId();
 
-        if (req.venueId() == null) {
-            throw new IllegalArgumentException("venueId is required");
-        }
-
         // QR kod -> racun se svlaci sa SUF-a (poreska uprava); bez QR koda samo rucni unos (dev)
         var data = receiptDataResolver.resolve(req.qrRaw(), req.pib(), req.issuedAt(), req.amount(),
                 req.currency(), req.externalReceiptId());
 
-        // References (fast)
+        // venueId is optional: without it, the venue is found by the receipt's PIB (see resolveVenue)
         Customer customerRef = customerAuthRepository.getReferenceById(customerId);
-        Venue venueRef = venueRepository.getReferenceById(req.venueId());
-        String venuePib = normalizePib(venueRef.getPib());
-        String reqPib   = normalizePib(data.pib());
-
-        if (venuePib == null || venuePib.isBlank()) {
-            throw new com.beta.loyalty.exception.ConflictException("Venue PIB is not configured");
-        }
-
-        if (!venuePib.equals(reqPib)) {
-            throw new IllegalArgumentException("Receipt PIB does not match venue");
-        }
+        Venue venueRef = resolveVenue(req.venueId(), data.pib());
 
         // 1) compute receipt hash
         String receiptHash = receiptHash(venueRef, data);
@@ -214,6 +201,38 @@ public class ReceiptClaimService {
         return pib.replaceAll("\\D", "");
     }
 
+    // Finds the venue a receipt belongs to. If the client sent a venueId we use it (and verify its
+    // PIB matches the receipt); otherwise we look the venue up by the receipt's PIB. A PIB belongs
+    // to a company, so a chain yields several venues - that's ambiguous and we ask for a venueId.
+    private Venue resolveVenue(UUID venueId, String receiptPib) {
+        String reqPib = normalizePib(receiptPib);
+        if (reqPib == null || reqPib.isBlank()) {
+            throw new IllegalArgumentException("Receipt has no PIB");
+        }
+
+        if (venueId != null) {
+            Venue venue = venueRepository.findByIdAndStatus(venueId, VenueStatus.ACTIVE)
+                    .orElseThrow(() -> new NotFoundException("Venue not found or inactive"));
+            String venuePib = normalizePib(venue.getPib());
+            if (venuePib == null || venuePib.isBlank()) {
+                throw new ConflictException("Venue PIB is not configured");
+            }
+            if (!venuePib.equals(reqPib)) {
+                throw new IllegalArgumentException("Receipt PIB does not match venue");
+            }
+            return venue;
+        }
+
+        List<Venue> matches = venueRepository.findActiveByNormalizedPib(reqPib);
+        if (matches.isEmpty()) {
+            throw new ConflictException("No venue is registered for this receipt (PIB " + reqPib + ")");
+        }
+        if (matches.size() > 1) {
+            throw new ConflictException("Several venues share this PIB - pick one and send its venueId");
+        }
+        return matches.get(0);
+    }
+
     // ---------------------------------------------------------------------
     // Split claims: initiator scans a receipt and divides the points it's
     // worth among their friends. Each friend gets a PENDING allocation they
@@ -224,10 +243,6 @@ public class ReceiptClaimService {
     @Transactional
     public ReceiptClaimSplitResponse claimSplit(ReceiptClaimSplitRequest req) {
         UUID initiatorId = CurrentUser.requirePrincipal().userId();
-
-        if (req.venueId() == null) {
-            throw new IllegalArgumentException("venueId is required");
-        }
 
         // De-dup participants and drop the initiator if they listed themselves - their share
         // is always the implicit remainder below, never a listed participant.
@@ -258,16 +273,7 @@ public class ReceiptClaimService {
                 req.currency(), req.externalReceiptId());
 
         Customer initiatorRef = customerAuthRepository.getReferenceById(initiatorId);
-        Venue venueRef = venueRepository.getReferenceById(req.venueId());
-        String venuePib = normalizePib(venueRef.getPib());
-        String reqPib = normalizePib(data.pib());
-
-        if (venuePib == null || venuePib.isBlank()) {
-            throw new ConflictException("Venue PIB is not configured");
-        }
-        if (!venuePib.equals(reqPib)) {
-            throw new IllegalArgumentException("Receipt PIB does not match venue");
-        }
+        Venue venueRef = resolveVenue(req.venueId(), data.pib());
 
         String receiptHash = receiptHash(venueRef, data);
 

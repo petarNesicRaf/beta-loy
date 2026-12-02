@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record ReceiptClaimSplitRequest(
-        @NotNull
+        // Optional: resolved from the receipt's PIB when omitted (required only for a chain PIB).
         UUID venueId,
 
         String pib,

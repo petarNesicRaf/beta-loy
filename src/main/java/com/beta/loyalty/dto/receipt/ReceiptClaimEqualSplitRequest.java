@@ -14,7 +14,7 @@ import java.util.UUID;
 // list of friend ids, always split EQUAL. See ReceiptClaimSplitRequest for the CUSTOM-percentage
 // version; ReceiptClaimService#claimSplitEqual funnels this into the same underlying logic.
 public record ReceiptClaimEqualSplitRequest(
-        @NotNull
+        // Optional: resolved from the receipt's PIB when omitted (required only for a chain PIB).
         UUID venueId,
 
         String pib,

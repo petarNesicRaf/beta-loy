@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -34,4 +35,14 @@ public interface VenueRepository extends JpaRepository<Venue, UUID> {
             @Param("types") Collection<VenueType> types,
             Pageable pageable
     );
+
+    // Active venues whose PIB equals the given (already digits-only) value. A PIB belongs to a
+    // company, so a chain returns several venues; the receipt-claim flow treats that as ambiguous
+    // and asks the client for a venueId. Stored PIB is stripped of any non-digits for the compare.
+    @Query(value = """
+        select * from venues v
+        where v.status = 'ACTIVE'
+          and regexp_replace(coalesce(v.pib, ''), '\\D', '', 'g') = :pib
+    """, nativeQuery = true)
+    List<Venue> findActiveByNormalizedPib(@Param("pib") String pib);
 }

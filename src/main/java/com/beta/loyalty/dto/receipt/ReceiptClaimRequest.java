@@ -1,6 +1,5 @@
 package com.beta.loyalty.dto.receipt;
 
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
@@ -9,7 +8,8 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record ReceiptClaimRequest(
-        @NotNull
+        // Optional: if omitted, the venue is resolved from the receipt's PIB. Required only when
+        // several venues share that PIB (a chain) - the claim then responds asking for it.
         UUID venueId,
 
         String pib,
