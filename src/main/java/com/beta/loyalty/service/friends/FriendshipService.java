@@ -122,9 +122,11 @@ public class FriendshipService {
             throw new IllegalArgumentException("Only requester can cancel");
         }
 
-        f.setStatus(FriendshipStatus.DECLINED); // or delete row if you prefer
-        f.setRespondedAt(OffsetDateTime.now());
-        return toDto(me, friendshipRepository.save(f));
+        // Canceling removes the request entirely, so it doesn't linger looking like the other
+        // side declined - and the pair is free to send a fresh request later.
+        FriendshipDto dto = toDto(me, f);
+        friendshipRepository.delete(f);
+        return dto;
     }
 
     @Transactional(readOnly = true)

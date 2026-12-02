@@ -3,6 +3,7 @@ package com.beta.loyalty.service.venue;
 import com.beta.loyalty.domain.Customer;
 import com.beta.loyalty.domain.Venue;
 import com.beta.loyalty.domain.VenueFavorite;
+import com.beta.loyalty.domain.enums.VenueStatus;
 import com.beta.loyalty.dto.venue.VenueFavoriteResponse;
 import com.beta.loyalty.exception.ConflictException;
 import com.beta.loyalty.exception.NotFoundException;
@@ -11,6 +12,7 @@ import com.beta.loyalty.repository.points.PointsAccountRepository;
 import com.beta.loyalty.repository.venue.VenueFavoriteRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,14 +33,20 @@ public class VenueFavoriteService {
         if (favoriteRepository.existsByCustomer_IdAndVenue_Id(customerId, venueId)) {
             throw new ConflictException("Venue is already in favorites");
         }
-        Venue venue = venueRepository.findById(venueId)
+        // Only an active venue can be favorited (an inactive one isn't browsable anyway).
+        Venue venue = venueRepository.findByIdAndStatus(venueId, VenueStatus.ACTIVE)
                 .orElseThrow(() -> new NotFoundException("Venue not found"));
         Customer customerRef = customerRepository.getReferenceById(customerId);
 
         VenueFavorite fav = new VenueFavorite();
         fav.setCustomer(customerRef);
         fav.setVenue(venue);
-        favoriteRepository.save(fav);
+        try {
+            favoriteRepository.saveAndFlush(fav);
+        } catch (DataIntegrityViolationException e) {
+            // Two concurrent adds raced past the exists-check; the unique constraint caught it.
+            throw new ConflictException("Venue is already in favorites");
+        }
 
         long balance = pointsAccountRepository.findBalance(customerId, venueId).orElse(0L);
         return VenueFavoriteResponse.from(venue, balance);

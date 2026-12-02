@@ -15,6 +15,11 @@ import java.util.UUID;
 public interface ReceiptClaimRepository extends JpaRepository<ReceiptClaim, UUID> {
     Optional<ReceiptClaim> findByReceipt_Id(UUID receiptId);
     boolean existsByReceipt_Id(UUID receiptId);
+
+    // Split claims still waiting on friends' accept/decline that were created before the cutoff -
+    // swept by SplitClaimExpiryJob so points don't hang forever.
+    List<ReceiptClaim> findByStatusAndCreatedAtBefore(com.beta.loyalty.domain.enums.ReceiptClaimStatus status,
+                                                      OffsetDateTime cutoff);
     Page<ReceiptClaim> findByInitiatorCustomer_IdOrderByCreatedAtDesc(UUID customerId, Pageable pageable);
     Optional<ReceiptClaim> findByIdAndInitiatorCustomer_Id(UUID id, UUID customerId);
 

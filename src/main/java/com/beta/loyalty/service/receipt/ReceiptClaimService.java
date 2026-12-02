@@ -439,6 +439,29 @@ public class ReceiptClaimService {
         }
     }
 
+    // Sweeps split claims whose friends never responded: after the TTL, any still-PENDING
+    // allocation is marked EXPIRED (its points are forfeited, never redistributed - same as a
+    // DECLINE) and the claim is finalized so it stops hanging. Called by SplitClaimExpiryJob.
+    @Transactional
+    public int expireStaleSplitClaims(int ttlHours) {
+        OffsetDateTime cutoff = OffsetDateTime.now().minusHours(ttlHours);
+        List<ReceiptClaim> stale = claimRepository.findByStatusAndCreatedAtBefore(
+                ReceiptClaimStatus.PENDING_SPLIT_ACCEPTANCE, cutoff);
+
+        int expired = 0;
+        for (ReceiptClaim claim : stale) {
+            for (ReceiptClaimAllocation a : claim.getAllocations()) {
+                if (a.getStatus() == AllocationStatus.PENDING) {
+                    a.setStatus(AllocationStatus.EXPIRED);
+                    a.setRespondedAt(OffsetDateTime.now());
+                    expired++;
+                }
+            }
+            finalizeClaimIfAllResponded(claim);
+        }
+        return expired;
+    }
+
     private ReceiptClaim createSplitClaim(Customer initiatorRef, Venue venueRef, Receipt receipt) {
         // Unlike lockOrCreateClaim (used by the individual-claim flow, which treats an existing
         // claim as idempotent success), a split explicitly refuses to piggyback on any claim -

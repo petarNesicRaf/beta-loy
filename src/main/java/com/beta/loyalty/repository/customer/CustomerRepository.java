@@ -19,7 +19,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
     @Query("""
       select c from Customer c
-      where lower(c.username) like lower(concat(:q, '%'))
+      where lower(c.username) like lower(concat(:q, '%')) escape '\\'
         and c.status = 'ACTIVE'
     """)
     Page<Customer> searchByUsernamePrefix(@Param("q") String q, Pageable pageable);

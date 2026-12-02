@@ -9,6 +9,7 @@ import com.beta.loyalty.repository.friends.CustomerFriendshipRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,14 +27,26 @@ public class CustomerSearchService {
     private final CustomerRepository customerRepository;
     private final CustomerFriendshipRepository friendshipRepository;
 
+    // Cap how many usernames one search can return, so the page-size query param can't be used to
+    // dump the whole user base in one call.
+    private static final int MAX_PAGE_SIZE = 50;
+
     @Transactional(readOnly = true)
     public Page<CustomerSearchItemDto> searchByUsername(UUID me, String q, Pageable pageable) {
         String query = (q == null) ? "" : q.trim().toLowerCase();
-        if (query.length() < 1) { // anti-enumeration guard (tune as you like)
+        // Require at least 2 chars so a single letter can't enumerate a big slice of all users.
+        if (query.length() < 2) {
             return Page.empty(pageable);
         }
+        // Escape LIKE wildcards so '%'/'_' typed by the user match literally (a bare '%' must not
+        // match every username). Paired with "escape '\'" in the query.
+        String escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
 
-        Page<Customer> page = customerRepository.searchByUsernamePrefix(query, pageable);
+        Pageable capped = pageable.getPageSize() > MAX_PAGE_SIZE
+                ? PageRequest.of(pageable.getPageNumber(), MAX_PAGE_SIZE, pageable.getSort())
+                : pageable;
+
+        Page<Customer> page = customerRepository.searchByUsernamePrefix(escaped, capped);
 
         // exclude me
         List<Customer> customers = page.getContent().stream()
@@ -41,7 +54,7 @@ public class CustomerSearchService {
                 .toList();
 
         if (customers.isEmpty()) {
-            return new PageImpl<>(List.of(), pageable, page.getTotalElements());
+            return new PageImpl<>(List.of(), capped, page.getTotalElements());
         }
 
         List<UUID> otherIds = customers.stream().map(Customer::getId).toList();
@@ -76,7 +89,7 @@ public class CustomerSearchService {
                 })
                 .toList();
 
-        return new PageImpl<>(dtoList, pageable, page.getTotalElements());
+        return new PageImpl<>(dtoList, capped, page.getTotalElements());
     }
 
     private UUID otherId(UUID me, CustomerFriendship f) {

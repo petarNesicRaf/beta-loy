@@ -12,11 +12,13 @@ import com.beta.loyalty.domain.enums.RedemptionStatus;
 import com.beta.loyalty.exception.ConflictException;
 import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.exception.UnauthorizedException;
+import com.beta.loyalty.repository.auth.CustomerIdentityRepository;
 import com.beta.loyalty.repository.customer.CustomerRepository;
 import com.beta.loyalty.repository.points.PointsAccountRepository;
 import com.beta.loyalty.repository.redemption.RedemptionRequestRepository;
 import com.beta.loyalty.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +32,7 @@ public class CustomerService {
     private final CustomerRepository customerRepository;
     private final PointsAccountRepository pointsAccountRepository;
     private final RedemptionRequestRepository redemptionRequestRepository;
+    private final CustomerIdentityRepository customerIdentityRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Transactional(readOnly = true)
@@ -65,7 +68,12 @@ public class CustomerService {
             c.setPhone(phone);
         }
 
-        return CustomerMeResponse.from(customerRepository.save(c));
+        try {
+            return CustomerMeResponse.from(customerRepository.saveAndFlush(c));
+        } catch (DataIntegrityViolationException e) {
+            // Lost race on the username/phone unique constraint - report it as a conflict, not a 500.
+            throw new ConflictException("Username or phone already taken");
+        }
     }
 
     @Transactional
@@ -86,7 +94,19 @@ public class CustomerService {
     public void deleteAccount(UUID customerId) {
         Customer c = customerRepository.findById(customerId)
                 .orElseThrow(() -> new NotFoundException("Customer not found"));
+
+        // GDPR / store "delete my account": the row is kept so points and receipt history stay
+        // referentially intact, but every piece of personal data is stripped and the unique
+        // identifiers (email / username / phone) are freed for reuse. Social links are removed so
+        // signing in again with the same Google/Apple account creates a brand-new customer rather
+        // than resurrecting this disabled one.
+        customerIdentityRepository.deleteByCustomer_Id(customerId);
         c.setStatus(CustomerStatus.DISABLED);
+        c.setEmail(null);
+        c.setPhone(null);
+        c.setDisplayName(null);
+        c.setPasswordHash(null);
+        c.setUsername("deleted_" + customerId.toString().replace("-", "").substring(0, 16));
         customerRepository.save(c);
     }
 

@@ -124,6 +124,9 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
             @Param("status")     RedemptionStatus status
     );
 
+    // Guards against spamming the same reward with duplicate pending requests.
+    boolean existsByCustomer_IdAndReward_IdAndStatus(UUID customerId, UUID rewardId, RedemptionStatus status);
+
     // --- Owner-facing rewards analytics (CustomerAnalyticsService) - raw data, Redis-cached
     // by the caller. ---
 

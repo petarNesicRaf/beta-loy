@@ -48,6 +48,7 @@ public class RedemptionSteps {
     private VenueStaffAssignmentRepository staffAssignmentRepository;
     private StaffUserRepository staffUserRepository;
     private PointsService pointsService;
+    private com.beta.loyalty.repository.points.PointsAccountRepository pointsAccountRepository;
 
     private RedemptionRequestService requestService;
     private RedemptionDecisionService decisionService;
@@ -70,9 +71,13 @@ public class RedemptionSteps {
         staffAssignmentRepository = mock(VenueStaffAssignmentRepository.class);
         staffUserRepository = mock(StaffUserRepository.class);
         pointsService = mock(PointsService.class);
+        pointsAccountRepository = mock(com.beta.loyalty.repository.points.PointsAccountRepository.class);
+        // default: customer can afford anything; specific scenarios can override
+        when(pointsAccountRepository.findBalance(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Optional.of(1_000_000L));
 
         requestService = new RedemptionRequestService(rewardRepository,
-                redemptionRequestRepository, customerRepository);
+                redemptionRequestRepository, customerRepository, pointsAccountRepository);
         decisionService = new RedemptionDecisionService(redemptionRequestRepository,
                 staffAssignmentRepository, rewardRepository, staffUserRepository, pointsService);
         fulfillmentService = new RedemptionFulfillmentService(
