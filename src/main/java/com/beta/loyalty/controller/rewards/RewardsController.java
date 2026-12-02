@@ -72,6 +72,8 @@ public class RewardsController {
         rewardService.deleteReward(p.userId(), p.tenantId(), id);
     }
 
+    // Platform admins manage images of any reward (see RewardService), owners only their own.
+    @PreAuthorize("hasAnyRole('OWNER', 'PLATFORM_ADMIN')")
     @PostMapping(value = "/rewards/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public RewardPublicResponse uploadImage(
             @PathVariable UUID id,
@@ -80,6 +82,7 @@ public class RewardsController {
         return rewardService.uploadImage(p.userId(), p.tenantId(), id, file);
     }
 
+    @PreAuthorize("hasAnyRole('OWNER', 'PLATFORM_ADMIN')")
     @DeleteMapping("/rewards/{id}/image")
     public RewardPublicResponse removeImage(@PathVariable UUID id) {
         var p = CurrentUser.requirePrincipal();

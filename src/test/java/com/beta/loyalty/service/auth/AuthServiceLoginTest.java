@@ -201,6 +201,22 @@ class AuthServiceLoginTest {
     }
 
     @Test
+    void unifiedLogin_resolvesPlatformAdmin_withoutVenueAssignment() {
+        Tenant platform = tenant();
+        StaffUser admin = staffUser(platform, "admin@loyalty.platform", "hashed", "PLATFORM_ADMIN");
+
+        when(staffRepo.findByEmailIgnoreCase("admin@loyalty.platform")).thenReturn(Optional.of(admin));
+        when(passwordEncoder.matches("secret", "hashed")).thenReturn(true);
+
+        TokenResponse resp = authService.login(new LoginRequest("admin@loyalty.platform", "secret"));
+
+        assertThat(resp.roles()).containsExactly("ROLE_PLATFORM_ADMIN");
+        assertThat(resp.tenantId()).isEqualTo(platform.getId());
+        assertThat(resp.venueId()).isNull();
+        verify(assignmentRepository, never()).findAllByStaffUserIdAndActiveTrue(any());
+    }
+
+    @Test
     void unifiedLogin_staffShadowsCustomerWithSameEmail_doesNotFallThroughOnWrongPassword() {
         StaffUser staff = staffUser(tenant(), "shared@example.com", "staff-hash", "STAFF");
         when(staffRepo.findByEmailIgnoreCase("shared@example.com")).thenReturn(Optional.of(staff));

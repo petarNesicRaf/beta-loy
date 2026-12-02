@@ -84,7 +84,9 @@ public class VenueController {
     }
 
     // --- Image ---
+    // Platform admins manage images of any venue (see StaffVenueService), owners only their own.
 
+    @PreAuthorize("hasAnyRole('OWNER', 'PLATFORM_ADMIN')")
     @PostMapping(value = "/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public StaffVenueResponse uploadImage(
             @PathVariable UUID id,
@@ -93,6 +95,7 @@ public class VenueController {
         return staffVenueService.uploadImage(p.userId(), p.tenantId(), id, file);
     }
 
+    @PreAuthorize("hasAnyRole('OWNER', 'PLATFORM_ADMIN')")
     @DeleteMapping("/{id}/image")
     public StaffVenueResponse removeImage(@PathVariable UUID id) {
         AuthPrincipal p = CurrentUser.requirePrincipal();

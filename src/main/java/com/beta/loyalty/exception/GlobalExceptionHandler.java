@@ -12,9 +12,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -44,6 +47,19 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiError unreadableBody(HttpMessageNotReadableException ex) {
         return new ApiError("Malformed request body", 400, OffsetDateTime.now());
+    }
+
+    // 400 — required query param missing (?from=...) or not parseable (bad date, UUID, enum)
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError missingParam(MissingServletRequestParameterException ex) {
+        return new ApiError("Missing request parameter: " + ex.getParameterName(), 400, OffsetDateTime.now());
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiError badParam(MethodArgumentTypeMismatchException ex) {
+        return new ApiError("Invalid value for parameter: " + ex.getName(), 400, OffsetDateTime.now());
     }
 
     // 400 — @Valid on @RequestBody failed
@@ -104,6 +120,13 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiError notFound(NotFoundException ex) {
         return new ApiError(ex.getMessage(), 404, OffsetDateTime.now());
+    }
+
+    // 404 — no endpoint for this path (e.g. a typo or trailing slash); not a server error
+    @ExceptionHandler(NoResourceFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ApiError noEndpoint(NoResourceFoundException ex) {
+        return new ApiError("Not found", 404, OffsetDateTime.now());
     }
 
     // 409 — business rule conflict (insufficient points, reward inactive, friendship blocked, etc.)

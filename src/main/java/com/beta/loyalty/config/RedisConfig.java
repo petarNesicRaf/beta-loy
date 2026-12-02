@@ -6,9 +6,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializationContext;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
+import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
 
 import java.time.Duration;
 import java.util.Map;
@@ -18,12 +19,27 @@ public class RedisConfig {
 
     @Bean
     public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
+        // Jackson 3 serializer: handles java.time (OffsetDateTime in reward/analytics DTOs) out of
+        // the box - the old Jackson 2 one failed on them. Values carry their class name so they
+        // can be read back; only our own DTOs and JDK/Spring Data value types may be instantiated.
+        var typeValidator = BasicPolymorphicTypeValidator.builder()
+                .allowIfSubType("com.beta.loyalty.")
+                .allowIfSubType("java.")
+                .allowIfSubType("org.springframework.data.domain.")
+                .build();
+        var valueSerializer = GenericJacksonJsonRedisSerializer.builder()
+                .enableDefaultTyping(typeValidator)
+                .enableSpringCacheNullValueSupport()
+                .build();
+
         RedisCacheConfiguration defaults = RedisCacheConfiguration.defaultCacheConfig()
                 .entryTtl(Duration.ofMinutes(10))
+                // bump the prefix when the cached format changes, so old entries are simply ignored
+                .computePrefixWith(cacheName -> "v2:" + cacheName + "::")
                 .serializeKeysWith(RedisSerializationContext.SerializationPair
                         .fromSerializer(new StringRedisSerializer()))
                 .serializeValuesWith(RedisSerializationContext.SerializationPair
-                        .fromSerializer(new GenericJackson2JsonRedisSerializer()));
+                        .fromSerializer(valueSerializer));
 
         Map<String, RedisCacheConfiguration> perCacheConfig = Map.of(
                 "venues",       defaults.entryTtl(Duration.ofMinutes(10)),

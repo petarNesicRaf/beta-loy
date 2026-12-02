@@ -25,12 +25,12 @@ public interface VenueRepository extends JpaRepository<Venue, UUID> {
     @Query("""
         select v from Venue v
         where v.status = 'ACTIVE'
-          and (:q is null or lower(v.name) like lower(concat('%', :q, '%')))
+          and lower(v.name) like :namePattern escape '\\'
           and v.type in :types
         order by v.name
     """)
     Page<Venue> search(
-            @Param("q") String q,
+            @Param("namePattern") String namePattern,
             @Param("types") Collection<VenueType> types,
             Pageable pageable
     );

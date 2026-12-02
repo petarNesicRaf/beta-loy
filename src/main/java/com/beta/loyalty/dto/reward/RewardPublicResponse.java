@@ -15,7 +15,7 @@ public record RewardPublicResponse(
         String description,
         RewardStatus status,
         long pointsCost,
-        long perCustomerLimitPerDay,
+        Integer perCustomerLimitPerDay, // null = no daily limit
         OffsetDateTime validFrom,
         OffsetDateTime validTo,
         Integer stock,

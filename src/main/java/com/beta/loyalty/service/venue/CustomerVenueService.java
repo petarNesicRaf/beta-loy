@@ -4,6 +4,7 @@ import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.domain.enums.RewardStatus;
 import com.beta.loyalty.domain.enums.VenueStatus;
+import com.beta.loyalty.config.CachedPage;
 import com.beta.loyalty.domain.enums.VenueType;
 import com.beta.loyalty.domain.Venue;
 import com.beta.loyalty.repository.points.PointsAccountRepository;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -47,18 +49,23 @@ public class CustomerVenueService {
     @Cacheable(value = "venues", key = "#pageable")
     @Transactional(readOnly = true)
     public Page<VenuePublicResponse> listActiveVenues(Pageable pageable) {
-        return venueRepository
+        return CachedPage.of(venueRepository
                 .findAllByStatus(VenueStatus.ACTIVE, pageable)
-                .map(VenuePublicResponse::from);
+                .map(VenuePublicResponse::from));
     }
 
     @Transactional(readOnly = true)
     public Page<VenuePublicResponse> search(String q, Set<VenueType> types, Pageable pageable) {
-        String normalizedQ = (q == null || q.isBlank()) ? null : q.trim();
+        // Never bind null: Postgres can't infer the type of a null parameter inside lower()/concat()
+        // ("function lower(bytea) does not exist"), so an empty search is the match-all pattern "%".
+        // % and _ typed by the user are escaped so they match literally.
+        String namePattern = (q == null || q.isBlank())
+                ? "%"
+                : "%" + q.trim().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
         Collection<VenueType> effectiveTypes = (types == null || types.isEmpty())
                 ? Arrays.asList(VenueType.values())
                 : types;
-        return venueRepository.search(normalizedQ, effectiveTypes, pageable)
+        return venueRepository.search(namePattern, effectiveTypes, pageable)
                 .map(VenuePublicResponse::from);
     }
 
@@ -150,7 +157,7 @@ public class CustomerVenueService {
     @Cacheable(value = "venue-rewards", key = "{#venueId, #pageable}")
     @Transactional(readOnly = true)
     public Page<RewardBrowseResponse> browseRewards(UUID venueId, Pageable pageable) {
-        return rewardRepository.findAllActiveFromActiveVenues(venueId, pageable)
-                .map(RewardBrowseResponse::from);
+        return CachedPage.of(rewardRepository.findAllActiveFromActiveVenues(venueId, pageable)
+                .map(RewardBrowseResponse::from));
     }
 }

@@ -160,7 +160,8 @@ public class AuthService {
 
         StaffUser staff = staffRepo.findById(p.userId())
                 .orElseThrow(() -> new NotFoundException("Staff not found"));
-        String role = CurrentUser.hasRole("OWNER") ? "OWNER" : "STAFF";
+        String role = CurrentUser.isPlatformAdmin() ? "PLATFORM_ADMIN"
+                : CurrentUser.hasRole("OWNER") ? "OWNER" : "STAFF";
         return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), staff.getEmail(), null);
     }
 
@@ -291,13 +292,14 @@ public class AuthService {
     }
 
     private TokenResponse issueStaffToken(StaffUser staff) {
-        // Roles are strictly binary: OWNER or STAFF (see VenueStaffService.ASSIGNABLE_ROLES) -
+        // Tenant roles are strictly binary: OWNER or STAFF (see VenueStaffService.ASSIGNABLE_ROLES) -
         // authorization only ever cares whether this account has an OWNER role - RoleHierarchy
-        // (ROLE_OWNER > ROLE_STAFF) takes care of the rest.
-        boolean isOwner = staff.getRoles().stream()
-                .anyMatch(r -> "OWNER".equalsIgnoreCase(r.getName()));
-        List<String> roles = List.of(isOwner ? "ROLE_OWNER" : "ROLE_STAFF");
-        UUID venueId = resolveVenueId(staff, isOwner);
+        // (ROLE_OWNER > ROLE_STAFF) takes care of the rest. The seeded platform admin
+        // (PlatformAdminSeeder) is the one exception: it works across tenants, so it has no venue.
+        boolean isPlatformAdmin = hasRole(staff, "PLATFORM_ADMIN");
+        boolean isOwner = hasRole(staff, "OWNER");
+        List<String> roles = List.of(isPlatformAdmin ? "ROLE_PLATFORM_ADMIN" : isOwner ? "ROLE_OWNER" : "ROLE_STAFF");
+        UUID venueId = isPlatformAdmin ? null : resolveVenueId(staff, isOwner);
 
         var principal = new AuthPrincipal(staff.getId(), UserType.STAFF, staff.getTenant().getId(), venueId);
         String token = jwtService.mintAccessToken(principal, roles);
@@ -338,6 +340,10 @@ public class AuthService {
             throw new ConflictException("Staff account is assigned to multiple venues - contact your venue owner");
         }
         return venueIds.iterator().next();
+    }
+
+    private static boolean hasRole(StaffUser staff, String roleName) {
+        return staff.getRoles().stream().anyMatch(r -> roleName.equalsIgnoreCase(r.getName()));
     }
 
     private Customer findCustomerByIdentifier(String identifier) {
