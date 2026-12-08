@@ -127,6 +127,35 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
     // Guards against spamming the same reward with duplicate pending requests.
     boolean existsByCustomer_IdAndReward_IdAndStatus(UUID customerId, UUID rewardId, RedemptionStatus status);
 
+    // --- Short-code redemption flow ---
+
+    // Is this code currently in use at the venue? Used when generating a unique code.
+    boolean existsByVenue_IdAndCodeAndStatus(UUID venueId, String code, RedemptionStatus status);
+
+    // The customer's latest CODE request at a venue (any status), newest first - drives the
+    // customer's QR screen and the "one active code per venue" rule. Old-flow requests (no code)
+    // are ignored.
+    Optional<RedemptionRequest> findFirstByCustomer_IdAndVenue_IdAndCodeIsNotNullOrderByRequestedAtDesc(UUID customerId, UUID venueId);
+
+    // Is this code active at some OTHER venue? Lets staff be told "ne važi u ovom lokalu".
+    boolean existsByCodeAndStatusAndVenue_IdNot(String code, RedemptionStatus status, UUID venueId);
+
+    // Look a code up (for the staff preview). Not locked.
+    Optional<RedemptionRequest> findFirstByVenue_IdAndCodeOrderByRequestedAtDesc(UUID venueId, String code);
+
+    // Locked lookup of a still-PENDING code, for confirm/reject: two staff scanning the same code
+    // serialize here, and the second finds nothing PENDING once the first has decided it.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select rr from RedemptionRequest rr where rr.venue.id = :venueId and rr.code = :code "
+            + "and rr.status = com.beta.loyalty.domain.enums.RedemptionStatus.PENDING")
+    Optional<RedemptionRequest> findPendingByVenueAndCodeForUpdate(@Param("venueId") UUID venueId, @Param("code") String code);
+
+    // Bulk-expire PENDING requests past their 5-minute window so they don't linger in the table.
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("update RedemptionRequest rr set rr.status = com.beta.loyalty.domain.enums.RedemptionStatus.EXPIRED "
+            + "where rr.status = com.beta.loyalty.domain.enums.RedemptionStatus.PENDING and rr.expiresAt < :now")
+    int expireStalePending(@Param("now") OffsetDateTime now);
+
     // --- Owner-facing rewards analytics (CustomerAnalyticsService) - raw data, Redis-cached
     // by the caller. ---
 

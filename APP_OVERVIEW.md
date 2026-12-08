@@ -39,10 +39,11 @@ Platform admin registruje novi biznis: naziv, PIB, email i lozinku vlasnika i pr
 - Račun može da se podeli samo sa prihvaćenim prijateljima.
 
 **Trošenje poena: nagrade**
-- U objektu izabere nagradu, na primer besplatnu kafu za 100 poena, i pošalje zahtev za preuzimanje.
-- Zahtev važi **5 minuta**. Za to vreme staff mora da ga odobri, inače zahtev ističe.
-- Poeni se skidaju tek kada staff odobri zahtev, a ne u trenutku slanja.
-- Status zahteva: na čekanju → odobren ili odbijen (ili istekao) → preuzet.
+- U objektu izabere nagradu, na primer besplatnu kafu za 100 poena, i potvrdi da želi da je iskoristi.
+- Aplikacija prikaže **QR kod i ispod njega kod od 6 cifara**, uz tekst „Pokaži konobaru“, naziv nagrade, cenu u poenima i odbrojavanje. Kod važi **5 minuta** i samo u tom objektu.
+- Poeni se **ne skidaju** dok konobar ne potvrdi. Ako mušterija otkaže ili kod istekne, ništa se nije desilo.
+- Na ekranu se odmah vidi stanje: čeka se konobar → potvrđeno, odbijeno ili isteklo. Istekao kod se jednim dugmetom zamenjuje novim. Ako izađe iz aplikacije i vrati se, kod je i dalje tu.
+- U jednom objektu mušterija može da ima samo jedan aktivan kod.
 
 **Istorija**
 - Lista svih skeniranih računa i koliko poena je svaki doneo.
@@ -55,8 +56,11 @@ Platform admin registruje novi biznis: naziv, PIB, email i lozinku vlasnika i pr
 
 Staff nalog pravi vlasnik i dodeljuje ga jednom ili više objekata. Staff vidi i radi samo u objektima kojima je dodeljen.
 
-- **Red nagrada na čekanju**: lista zahteva mušterija u realnom vremenu. Staff svaki zahtev **odobrava ili odbija** (uz razlog).
-- Pri odobravanju sistem sam proverava da li mušterija ima dovoljno poena, da li ima nagrade na stanju i da li je prešla dnevni limit. Ako nešto od toga ne prolazi, zahtev se automatski odbija.
+- **Skener nagrada** (glavni ekran): konobar skenira QR sa telefona mušterije ili ukuca kod od 6 cifara. Odmah vidi ime i korisničko ime mušterije, nagradu, cenu i koliko će joj poena ostati, i bira **„Potvrdi“** ili **„Odbij“**. Posle potvrde se vraća na skener.
+- Kod važi samo jednom i samo u svom objektu; ako dva konobara skeniraju isti kod, samo jedan može da ga potvrdi. Ako mušterija nema dovoljno poena, konobar to vidi i ne može da potvrdi. Pamti se koji konobar je potvrdio koju nagradu.
+- Posle više pogrešnih kodova skener se privremeno blokira, da kod ne bi mogao da se pogodi nasumično.
+- **Red nagrada na čekanju** (sporedni ekran): stari način, zahtevi koje staff **odobrava ili odbija** (uz razlog).
+- Pri potvrdi/odobravanju sistem sam proverava da li mušterija ima dovoljno poena, da li ima nagrade na stanju i da li je prešla dnevni limit. Ako nema nagrade ili je limit pređen, zahtev se automatski odbija.
 - Kada fizički preda nagradu, staff je označava kao **preuzetu**.
 - **Pretraga mušterija** po emailu ili korisničkom imenu, pregled njihovog stanja poena i istorije nagrada u tom objektu.
 - Pregled računa skeniranih u objektu.
@@ -107,7 +111,7 @@ Dashboard je dostupan samo vlasniku i prikazuje se po objektu, za izabrani perio
 ## Bitna pravila ukratko
 - Poeni su vezani za konkretan objekat.
 - Jedan račun može da se iskoristi samo jednom, a PIB mora da odgovara objektu.
-- Poeni za nagradu se skidaju tek kad je staff odobri, a zahtev ističe posle 5 minuta.
+- Poeni za nagradu se skidaju tek kad konobar potvrdi kod, a kod ističe posle 5 minuta.
 - Staff vidi samo objekte kojima je dodeljen, a nijedan biznis ne vidi podatke drugog.
 - Previše neuspešnih prijava privremeno zaključava nalog na 15 minuta.
 - Nema push notifikacija: aplikacija sama proverava promene statusa (na primer da li je nagrada odobrena ili da li je stigao split).

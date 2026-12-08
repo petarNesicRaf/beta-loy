@@ -5,21 +5,19 @@ import com.beta.loyalty.domain.enums.CustomerStatus;
 
 import java.util.UUID;
 
+// Deliberately no email/phone: staff look a customer up by username to accept a reward, they have
+// no need for the customer's contact details (and exposing them platform-wide was a privacy leak).
 public record StaffCustomerResponse(
         UUID id,
-        String email,
         String username,
         String displayName,
-        String phone,
         CustomerStatus status
 ) {
     public static StaffCustomerResponse from(Customer c) {
         return new StaffCustomerResponse(
                 c.getId(),
-                c.getEmail(),
                 c.getUsername(),
                 c.getDisplayName(),
-                c.getPhone(),
                 c.getStatus()
         );
     }

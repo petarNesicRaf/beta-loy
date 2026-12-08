@@ -21,7 +21,10 @@ import java.time.OffsetDateTime;
         },
         indexes = {
                 @Index(name = "ix_redemption_venue_status",
-                        columnList = "venue_id,status")
+                        columnList = "venue_id,status"),
+                // Staff looks a request up by the short code within their venue.
+                @Index(name = "ix_redemption_venue_code",
+                        columnList = "venue_id,code")
         }
 )
 public class RedemptionRequest extends TenantOwnedEntity {
@@ -66,10 +69,26 @@ public class RedemptionRequest extends TenantOwnedEntity {
     @Column(name = "idempotency_key", length = 80)
     String idempotencyKey;
 
+    // Short 6-digit code the customer shows the staff (also encoded in the QR). Unique among the
+    // ACTIVE (PENDING, not expired) requests of a venue; old rows keep their code for the record.
+    @Column(length = 6)
+    String code;
+
     @Version
     long version;
 
     @OneToOne(mappedBy = "redemptionRequest", fetch = FetchType.LAZY,
             cascade = CascadeType.ALL, orphanRemoval = true)
     RedemptionDecision decision;
+
+    /**
+     * The status as everyone should see it: a PENDING request whose 5 minutes are up is EXPIRED,
+     * even before RedemptionExpiryJob has flipped the stored value.
+     */
+    public RedemptionStatus effectiveStatus(OffsetDateTime now) {
+        if (status == RedemptionStatus.PENDING && expiresAt != null && !now.isBefore(expiresAt)) {
+            return RedemptionStatus.EXPIRED;
+        }
+        return status;
+    }
 }

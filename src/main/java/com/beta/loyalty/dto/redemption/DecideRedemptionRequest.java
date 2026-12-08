@@ -2,9 +2,10 @@ package com.beta.loyalty.dto.redemption;
 
 import com.beta.loyalty.domain.enums.DecisionType;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 public record DecideRedemptionRequest(
         @NotNull DecisionType decision,
-        String reason
+        @Size(max = 500) String reason
 ) {
 }

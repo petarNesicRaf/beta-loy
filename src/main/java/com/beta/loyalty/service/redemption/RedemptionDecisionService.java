@@ -24,6 +24,10 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class RedemptionDecisionService {
+    // Stored on the decision when an APPROVE is turned into a REJECT automatically.
+    public static final String REASON_DAILY_LIMIT = "Daily limit reached";
+    public static final String REASON_OUT_OF_STOCK = "Out of stock";
+
     private final RedemptionRequestRepository redemptionRequestRepository;
     private final VenueStaffAssignmentRepository staffAssignmentRepository;
     private final RewardRepository rewardRepository;
@@ -55,19 +59,33 @@ public class RedemptionDecisionService {
 
         if (rr.getStatus() != RedemptionStatus.PENDING) return toDto(rr);
 
+        applyDecision(staffUserId, rr, req.decision(), req.reason(), now);
+        return toDto(rr);
+    }
+
+    /**
+     * Records the staff member's decision on a PENDING, not-expired request (already locked by the
+     * caller) and, on APPROVE, debits the points. Who decided is kept on the RedemptionDecision.
+     * An APPROVE can still end REJECTED when the daily limit is hit or the reward is out of stock;
+     * the reason is stored on the decision. Shared by the queue (decide) and the code scanner.
+     */
+    public void applyDecision(UUID staffUserId, RedemptionRequest rr, DecisionType decisionType,
+                              String reason, OffsetDateTime now) {
+        UUID venueId = rr.getVenue().getId();
+
         StaffUser staffRef = staffUserRepository.getReferenceById(staffUserId);
 
         RedemptionDecision decision = new RedemptionDecision();
         decision.setRedemptionRequest(rr);
         decision.setStaffUser(staffRef);
-        decision.setDecision(req.decision());
-        decision.setReason(req.reason());
+        decision.setDecision(decisionType);
+        decision.setReason(reason);
         rr.setDecision(decision);
 
-        if (req.decision() == DecisionType.REJECT) {
+        if (decisionType == DecisionType.REJECT) {
             rr.setStatus(RedemptionStatus.REJECTED);
             rr.setRejectedAt(now);
-            return toDto(rr);
+            return;
         }
 
         // APPROVE path
@@ -90,8 +108,8 @@ public class RedemptionDecisionService {
                 rr.setStatus(RedemptionStatus.REJECTED);
                 rr.setRejectedAt(now);
                 decision.setDecision(DecisionType.REJECT);
-                decision.setReason("Daily limit reached");
-                return toDto(rr);
+                decision.setReason(REASON_DAILY_LIMIT);
+                return;
             }
         }
 
@@ -102,8 +120,8 @@ public class RedemptionDecisionService {
                 rr.setStatus(RedemptionStatus.REJECTED);
                 rr.setRejectedAt(now);
                 decision.setDecision(DecisionType.REJECT);
-                decision.setReason("Out of stock");
-                return toDto(rr);
+                decision.setReason(REASON_OUT_OF_STOCK);
+                return;
             }
         }
 
@@ -119,7 +137,6 @@ public class RedemptionDecisionService {
         rr.setStatus(RedemptionStatus.APPROVED);
         rr.setApprovedAt(now);
 
-        return toDto(rr);
     }
 
     private RedemptionRequestDto toDto(RedemptionRequest rr) {
@@ -128,7 +145,7 @@ public class RedemptionDecisionService {
                 rr.getVenue().getId(),
                 rr.getReward().getId(),
                 rr.getCustomer().getId(),
-                rr.getStatus(),
+                rr.effectiveStatus(OffsetDateTime.now()),
                 rr.getPointsCostSnapshot(),
                 rr.getRequestedAt(),
                 rr.getExpiresAt(),

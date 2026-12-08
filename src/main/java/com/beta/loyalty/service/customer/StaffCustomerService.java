@@ -27,9 +27,23 @@ public class StaffCustomerService {
     private final RedemptionRequestRepository redemptionRequestRepository;
     private final VenueStaffAssignmentRepository assignmentRepository;
 
+    private static final int MAX_PAGE_SIZE = 50;
+
     @Transactional(readOnly = true)
-    public Page<StaffCustomerResponse> search(String q, Pageable pageable) {
-        return customerRepository.searchByEmailOrUsername(q, pageable)
+    public Page<StaffCustomerResponse> search(UUID staffUserId, UUID venueId, String q, Pageable pageable) {
+        requireAssignment(staffUserId, venueId);
+
+        String query = (q == null) ? "" : q.trim().toLowerCase();
+        if (query.length() < 2) { // no 1-char enumeration
+            return Page.empty(pageable);
+        }
+        String escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+
+        Pageable capped = pageable.getPageSize() > MAX_PAGE_SIZE
+                ? org.springframework.data.domain.PageRequest.of(pageable.getPageNumber(), MAX_PAGE_SIZE, pageable.getSort())
+                : pageable;
+
+        return customerRepository.searchAtVenueByUsernameOrName(venueId, escaped, capped)
                 .map(StaffCustomerResponse::from);
     }
 
@@ -58,7 +72,7 @@ public class StaffCustomerService {
     private RedemptionRequestDto toDto(RedemptionRequest rr) {
         return new RedemptionRequestDto(
                 rr.getId(), rr.getVenue().getId(), rr.getReward().getId(),
-                rr.getCustomer().getId(), rr.getStatus(), rr.getPointsCostSnapshot(),
+                rr.getCustomer().getId(), rr.effectiveStatus(java.time.OffsetDateTime.now()), rr.getPointsCostSnapshot(),
                 rr.getRequestedAt(), rr.getExpiresAt(), rr.getApprovedAt(),
                 rr.getRejectedAt(), rr.getFulfilledAt()
         );

@@ -21,7 +21,7 @@
    - [3.8 Customer — Favorites](#38-customer--favorites)
    - [3.9 Customer — Friends](#39-customer--friends)
    - [3.10 Staff — Profile](#310-staff--profile)
-   - [3.11 Staff — Redemption queue](#311-staff--redemption-queue)
+   - [3.11 Staff — Redemption scanner & queue](#311-staff--redemption-scanner--queue)
    - [3.12 Staff — Customer lookup](#312-staff--customer-lookup)
    - [3.13 Staff — Receipts](#313-staff--receipts)
    - [3.14 Owner — Venues](#314-owner--venues)
@@ -452,7 +452,52 @@ the claim becomes `FINALIZED`.
 
 Base path: `/api/v1/customer/redemptions`
 
-#### `POST /venues/{venueId}/create` — request a reward → `200`
+Rewards are redeemed with a **QR code + 6-digit code** that the customer shows to staff (main flow,
+below; see also [5.2](#52-redemption-flow)). The older "send a request to the staff queue" endpoint
+is kept further down.
+
+#### `POST /venues/{venueId}/code` — get a QR/code for a reward → `RedemptionCodeResponse`
+```json
+{ "rewardId": "uuid" }
+```
+- **No points are taken.** The code is valid for **5 minutes**, only in this venue.
+- Reward must be `ACTIVE` and in its `validFrom`/`validTo` window, and the customer must have enough
+  points at the venue — `409` with a Serbian message otherwise.
+- **One active code per customer per venue.** Asking again for the *same* reward while the code is
+  active returns the same code (safe on double tap / app restart); a *different* reward → `409`
+  "Već imate aktivan kod u ovom lokalu (…)".
+- After the code expired / was confirmed / rejected / cancelled, the same call makes a new one.
+
+#### `GET /venues/{venueId}/code/current` → `RedemptionCodeResponse` or `204`
+The customer's latest code at the venue, whatever its status. The QR screen calls it when it opens
+(the code survives leaving the app) and **polls it every 2–3 s** while `PENDING` to switch to
+"potvrđeno"/"odbijeno"/"isteklo" right away. `204` when the customer never made a code there.
+
+#### `GET /codes/{id}` → `RedemptionCodeResponse` · `POST /codes/{id}/cancel` → `RedemptionCodeResponse`
+Cancel ends an active code (status becomes `EXPIRED`, nothing was debited). `409` if it was already
+confirmed/rejected.
+
+```json
+{
+  "id": "uuid", "venueId": "uuid", "rewardId": "uuid",
+  "rewardName": "Kafa", "pointsCost": 100,
+  "code": "483920", "qrPayload": "LOYAL-RWD:483920",
+  "status": "PENDING",              // PENDING | APPROVED | FULFILLED | REJECTED | EXPIRED
+  "message": "Pokaži konobaru",      // Serbian text for the status, show as is
+  "rejectReason": null,              // set when REJECTED and staff gave a reason
+  "requestedAt": "…", "expiresAt": "…",
+  "serverTime": "…",                 // count down expiresAt - serverTime (phone clock may be off)
+  "canCreateNew": false              // true once the code is no longer active
+}
+```
+`message` per status: `PENDING` "Pokaži konobaru" · `APPROVED`/`FULFILLED` "Nagrada je potvrđena.
+Uživajte!" · `REJECTED` "Konobar je odbio zahtev. Poeni vam nisu skinuti." · `EXPIRED` "Kod je
+istekao. Poeni vam nisu skinuti. Napravite novi kod."
+
+The app renders `qrPayload` as the QR (server does not generate the image) with `code` under it,
+and should turn screen brightness up on this screen.
+
+#### `POST /venues/{venueId}/create` — request a reward (old queue flow) → `200`
 ```json
 { "rewardId": "uuid", "idempotencyKey": "optional-client-key", "customerNote": "optional, max 500" }
 ```
@@ -581,9 +626,42 @@ Base path: `/api/staff/me` (`ROLE_STAFF`, owners included)
 
 ---
 
-### 3.11 Staff — Redemption queue
+### 3.11 Staff — Redemption scanner & queue
 
 Base path: `/api/staff/redemptions`. Requires an active assignment to the venue.
+
+#### Scanner (main staff screen)
+`{code}` is the 6 digits as typed, or the scanned QR text `LOYAL-RWD:123456` (URL-encoded); spaces
+and dashes are ignored. All three return `StaffRedemptionCodeResponse`:
+```json
+{
+  "id": "uuid", "code": "483920", "status": "PENDING",
+  "customerId": "uuid", "customerName": "Ana Anić", "customerUsername": "ana",
+  "rewardId": "uuid", "rewardName": "Kafa", "pointsCost": 100,
+  "currentBalance": 500, "balanceAfter": 400,
+  "canConfirm": true,
+  "message": "Proverite podatke i potvrdite nagradu.",
+  "expiresAt": "…"
+}
+```
+
+| Endpoint | What it does |
+|---|---|
+| `GET /codes/{code}?venueId=` | Preview after a scan: customer, reward, cost, balance now/after. Changes nothing. Not enough points → `canConfirm: false` + "Mušterija nema dovoljno poena (ima X, potrebno Y)." |
+| `POST /codes/{code}/confirm?venueId=` | "Potvrdi": debits the points → `APPROVED`, stores which staff member confirmed (`RedemptionDecision.staffUser`). Daily limit / out of stock → `REJECTED` with the reason in `message`. Then the app goes back to the scanner. |
+| `POST /codes/{code}/reject?venueId=` | "Odbij", body optional `{ "reason": "max 300" }` → `REJECTED`, nothing debited; the reason is shown to the customer. |
+
+Errors (body `error` is a Serbian message to show as is):
+
+| Status | Message |
+|---|---|
+| `400` | Kod mora da ima tačno 6 cifara. |
+| `403` | Ovaj kod ne važi u ovom lokalu. · Niste dodeljeni ovom lokalu. |
+| `404` | Kod ne postoji. Proverite cifre i pokušajte ponovo. |
+| `409` | Kod je istekao. Zamolite mušteriju da napravi novi kod. · Kod je već iskorišćen. · Ovaj kod je već odbijen. · Mušterija nema dovoljno poena (ima X, potrebno Y). |
+| `429` | Previše pogrešnih kodova. Sačekajte nekoliko minuta pa pokušajte ponovo. (`Retry-After` set) |
+
+#### Queue (secondary screen)
 
 #### `GET /pending?venueId=` → `Page<RedemptionRequestDto>`
 Non-expired `PENDING` requests — the live queue the cashier polls.
@@ -865,8 +943,8 @@ Recomputes the analytics rollup tables for a date range.
 | `ReceiptClaim` | receipt (unique), venue, initiatorCustomer, status, calculatedPointsTotal, finalizedAt |
 | `ReceiptClaimAllocation` | claim, recipientCustomer, shareType, shareValue, allocatedPoints, status, respondedAt |
 | `Reward` | venue, name, description, pointsCost, status, validFrom, validTo, stock, perCustomerLimitPerDay, tier, imagePath |
-| `RedemptionRequest` | customer, venue, reward, tenantId, pointsCostSnapshot, status, requestedAt, expiresAt, approvedAt, rejectedAt, fulfilledAt, customerNote, idempotencyKey |
-| `RedemptionDecision` | redemptionRequest, staffUser, decision, reason |
+| `RedemptionRequest` | customer, venue, reward, tenantId, pointsCostSnapshot, status, requestedAt, expiresAt, approvedAt, rejectedAt, fulfilledAt, customerNote, idempotencyKey, code (6 digits, code flow only; unique among the venue's `PENDING` requests) |
+| `RedemptionDecision` | redemptionRequest, staffUser (who confirmed/rejected — kept for abuse detection), decision, reason |
 | `VenueFavorite` | customer, venue |
 | `Friendship` | requester, addressee, status, respondedAt |
 
@@ -882,6 +960,47 @@ Recomputes the analytics rollup tables for a date range.
 4. Ledger entry `EARN` / `RECEIPT_CLAIM`, balance incremented — idempotent per claim.
 
 ### 5.2 Redemption flow
+
+**Main flow — QR / 6-digit code** (`CustomerRedemptionCodeService`, `StaffRedemptionCodeService`):
+```
+Customer app                                  Staff app (scanner)
+ picks reward, confirms
+ POST /customer/redemptions/venues/{v}/code
+   → PENDING, code 483920, QR, 5 min           (no points taken)
+ QR screen: "Pokaži konobaru", reward, cost,
+ countdown; polls GET …/venues/{v}/code/current
+                                               scans QR (or types 483920)
+                                               GET /staff/redemptions/codes/483920?venueId=v
+                                                 → name, username, reward, cost, balance after
+                                               "Potvrdi" POST …/codes/483920/confirm?venueId=v
+                                                 → limit → stock → debit points → APPROVED
+ poll sees APPROVED: "Nagrada je potvrđena"    back to the scanner
+```
+Rules:
+- **Points are taken only on confirm.** Cancel or expiry leaves everything as it was.
+- **One use per code**: confirm/reject read the request with `SELECT … FOR UPDATE … status = PENDING`.
+  Two staff confirming the same code at once are serialized; the second no longer finds it `PENDING`
+  and gets "Kod je već iskorišćen" (`@Version` on the entity is a second safety net).
+- **Venue-bound**: the code is looked up only within the venue the staff member is assigned to and
+  sends; a code that is active elsewhere → "Ovaj kod ne važi u ovom lokalu".
+- **Not enough points**: preview shows it (`canConfirm: false`), confirm is refused, nothing debited.
+- **Expired everywhere**: a `PENDING` request past `expiresAt` is reported as `EXPIRED` by every
+  endpoint (`RedemptionRequest.effectiveStatus`), and `RedemptionExpiryJob` flips the stored status
+  every minute. The customer gets a new code with one call.
+- **One active code per customer per venue** (creating is serialized on the customer's points
+  account row, so a double tap can't make two).
+- **Who confirmed** is stored on `RedemptionDecision.staffUser`.
+- **Guessing**: codes are 6 random digits (`SecureRandom`), unique among the venue's active codes,
+  alive 5 minutes. Every scan that doesn't hit an active code of the venue (unknown, other venue,
+  expired, used) counts as a miss in Redis (`RedemptionCodeGuard`): after **10 misses per staff
+  member** or **30 per venue** in **10 minutes** the scanner answers `429` (even for a valid code)
+  until the window ends. Configurable with `app.redemptions.code-max-misses-per-staff`,
+  `…-per-venue`, `…code-miss-window-seconds`. Fails open if Redis is down, like the rate limiter.
+
+Not done yet (on purpose): "Nisam dobio nagradu" button, automatic close after handover, SMS
+verification. Confirmed codes stay `APPROVED`; `POST /{id}/fulfill` still exists.
+
+**Old flow — request queue** (kept as a secondary staff screen):
 ```
 Customer                         Staff
    | create (PENDING, 5 min TTL)   |
@@ -890,7 +1009,6 @@ Customer                         Staff
    |                               |    APPROVE: expiry → daily limit → stock → debit points
    |                               |  POST /{id}/fulfill (APPROVED → FULFILLED)
 ```
-- Expiry is applied lazily (when staff touches the request); there is no background job.
 - `pointsCostSnapshot` freezes the price at request time.
 - Points and stock are only touched at approval.
 
@@ -1139,7 +1257,9 @@ The customer app decodes the fiscal receipt QR and sends `qrRaw` plus the parsed
 against the tax authority — it trusts the client-parsed fields, checks the PIB against the venue and
 uses `qrRaw` in the dedup hash. `amount` must be sent in dinars.
 
-No server-side QR generation (loyalty cards, redemption codes).
+Reward redemption codes: the server returns the QR **content** (`qrPayload`, `LOYAL-RWD:<6 digits>`),
+the app draws the QR image; staff send back what they scanned (see [3.11](#311-staff--redemption-scanner--queue)).
+No server-side QR image generation.
 
 ---
 
@@ -1152,7 +1272,7 @@ No server-side QR generation (loyalty cards, redemption codes).
 | Voiding a receipt | **GAP** | Sets `VOID` but does not reverse the points already awarded. |
 | `claimWindowMinutes`, `maxRecipientsPerReceipt` | NOT ENFORCED | Stored on `PointsRule`, never checked. |
 | Split allocation expiry | NOT IMPLEMENTED | `AllocationStatus.EXPIRED` exists but is never set. |
-| Redemption expiry | LAZY | Only applied when staff decides; `GET /pending` filters out expired ones. |
+| Redemption expiry | DONE | Reported as `EXPIRED` everywhere once `expiresAt` passes; `RedemptionExpiryJob` persists it every 60 s. |
 | Database migrations | NOT IMPLEMENTED | Flyway enabled, zero migrations; `ddl-auto=update`. |
 | Push / email notifications | NOT IMPLEMENTED | |
 | Customer "member since" | NOT EXPOSED | `createdAt` exists on the entity but not in `CustomerMeResponse`. |
@@ -1180,14 +1300,21 @@ No server-side QR generation (loyalty cards, redemption codes).
   `redeemableRewardsCount` per venue — use these for progress bars.
 - Venue page: `GET /customer/venues/{id}/rewards`; "See all": `GET /customer/venues/rewards?venueId=`.
 - Profile counters: `GET /customer/stats`.
-- After creating a redemption, poll `GET /customer/redemptions/{id}` until it leaves `PENDING`
-  (it expires after 5 minutes).
+- Reward redemption: `POST /customer/redemptions/venues/{venueId}/code` → show the QR screen
+  (QR from `qrPayload`, `code` under it, "Pokaži konobaru", reward, cost, countdown from
+  `expiresAt - serverTime`, bright screen). On opening the venue/QR screen call
+  `GET …/venues/{venueId}/code/current`; while `PENDING` poll it every 2–3 s. Show `message` for
+  `APPROVED`/`REJECTED`/`EXPIRED`; when `canCreateNew` offer "Napravi novi kod" (same POST).
 - Poll `GET /customer/receipts/splits/pending` for incoming split requests.
 
 ### Staff app
 1. `POST /api/v1/auth/staff/login` → token contains `venueId`.
-2. Poll `GET /api/staff/redemptions/pending?venueId=…`.
-3. `POST /api/staff/redemptions/{id}/decide` → `POST /{id}/fulfill`.
+2. **Scanner is the home screen**: scan the QR (or type the 6 digits) →
+   `GET /api/staff/redemptions/codes/{code}?venueId=…` → show name, username, reward, cost, balance
+   after and "Potvrdi"/"Odbij" (disable "Potvrdi" when `canConfirm` is false, show `message`) →
+   `POST …/codes/{code}/confirm` or `/reject` → show the result, back to the scanner.
+   On error show the body's `error` text as is.
+3. Secondary: queue `GET /api/staff/redemptions/pending?venueId=…` → `POST /{id}/decide` → `POST /{id}/fulfill`.
 4. Customer lookup: `GET /api/staff/customers/search?q=…`.
 
 ### Owner dashboard

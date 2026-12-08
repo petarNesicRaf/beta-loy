@@ -28,8 +28,10 @@ public class StaffCustomerController {
     @GetMapping("/search")
     public Page<StaffCustomerResponse> search(
             @RequestParam String q,
+            @RequestParam UUID venueId,
             Pageable pageable) {
-        return staffCustomerService.search(q, pageable);
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+        return staffCustomerService.search(p.userId(), venueId, q, pageable);
     }
 
     @GetMapping("/{customerId}/balance")

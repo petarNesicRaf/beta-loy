@@ -69,7 +69,7 @@ public class StaffRedemptionService {
                 rr.getVenue().getId(),
                 rr.getReward().getId(),
                 rr.getCustomer().getId(),
-                rr.getStatus(),
+                rr.effectiveStatus(OffsetDateTime.now()),
                 rr.getPointsCostSnapshot(),
                 rr.getRequestedAt(),
                 rr.getExpiresAt(),

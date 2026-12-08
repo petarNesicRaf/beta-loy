@@ -3,6 +3,10 @@ package com.beta.loyalty.controller.redemption;
 import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.dto.redemption.DecideRedemptionRequest;
 import com.beta.loyalty.dto.redemption.RedemptionRequestDto;
+import com.beta.loyalty.dto.redemption.RejectRedemptionCodeRequest;
+import com.beta.loyalty.dto.redemption.StaffRedemptionCodeResponse;
+import com.beta.loyalty.service.redemption.StaffRedemptionCodeService;
+import io.swagger.v3.oas.annotations.Operation;
 import com.beta.loyalty.service.redemption.RedemptionDecisionService;
 import com.beta.loyalty.service.redemption.RedemptionFulfillmentService;
 import com.beta.loyalty.service.redemption.StaffRedemptionService;
@@ -34,13 +38,51 @@ public class StaffRedemptionController {
     private final RedemptionDecisionService decisionService;
     private final RedemptionFulfillmentService fulfillmentService;
     private final StaffRedemptionService staffRedemptionService;
+    private final StaffRedemptionCodeService codeService;
+
+    // --- Scanner (main staff screen). {code} = the 6 digits, or the scanned QR text "LOYAL-RWD:123456"
+    // (URL-encoded). Errors come back with a Serbian message: 404 nepostojeći kod, 403 drugi lokal,
+    // 409 istekao / već iskorišćen / odbijen / nema dovoljno poena, 429 previše pogrešnih kodova. ---
+
+    @GetMapping("/codes/{code}")
+    @Operation(summary = "Skeniran kod: ko je mušterija, koja nagrada, koliko košta i koliko poena ostaje")
+    public StaffRedemptionCodeResponse previewCode(
+            @PathVariable String code,
+            @RequestParam UUID venueId
+    ) {
+        UUID curr = CurrentUser.requirePrincipal().userId();
+        return codeService.preview(curr, venueId, code);
+    }
+
+    @PostMapping("/codes/{code}/confirm")
+    @Operation(summary = "Potvrdi: skida poene mušteriji i beleži koji konobar je potvrdio")
+    public StaffRedemptionCodeResponse confirmCode(
+            @PathVariable String code,
+            @RequestParam UUID venueId
+    ) {
+        UUID curr = CurrentUser.requirePrincipal().userId();
+        return codeService.confirm(curr, venueId, code);
+    }
+
+    @PostMapping("/codes/{code}/reject")
+    @Operation(summary = "Odbij: poeni se ne skidaju")
+    public StaffRedemptionCodeResponse rejectCode(
+            @PathVariable String code,
+            @RequestParam UUID venueId,
+            @Valid @RequestBody(required = false) RejectRedemptionCodeRequest req
+    ) {
+        UUID curr = CurrentUser.requirePrincipal().userId();
+        return codeService.reject(curr, venueId, code, req == null ? null : req.reason());
+    }
+
+    // --- Old queue (secondary screen) ---
 
     @PostMapping("/{id}/decide")
     public RedemptionRequestDto decide(
             @PathVariable UUID id,
             @Valid @RequestBody DecideRedemptionRequest req
     ) {
-        UUID curr = CurrentUser.principal().get().userId();
+        UUID curr = CurrentUser.requirePrincipal().userId();
 
         return decisionService.decide(curr, id, req);
     }
@@ -49,7 +91,7 @@ public class StaffRedemptionController {
     public RedemptionRequestDto fulfill(
             @PathVariable UUID id
     ) {
-        UUID curr = CurrentUser.principal().get().userId();
+        UUID curr = CurrentUser.requirePrincipal().userId();
         return fulfillmentService.fulfill(curr, id);
     }
 
@@ -58,7 +100,7 @@ public class StaffRedemptionController {
             @RequestParam UUID venueId,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        UUID curr = CurrentUser.principal().get().userId();
+        UUID curr = CurrentUser.requirePrincipal().userId();
 
         return staffRedemptionService
                 .getPending(curr, venueId, pageable);

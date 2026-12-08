@@ -103,7 +103,7 @@ public class RedemptionRequestService {
                 rr.getVenue().getId(),
                 rr.getReward().getId(),
                 rr.getCustomer().getId(),
-                rr.getStatus(),
+                rr.effectiveStatus(OffsetDateTime.now()),
                 rr.getPointsCostSnapshot(),
 //                rr.getRedemptionCode(),
                 rr.getRequestedAt(),
