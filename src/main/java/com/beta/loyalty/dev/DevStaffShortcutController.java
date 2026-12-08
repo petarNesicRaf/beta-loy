@@ -1,7 +1,6 @@
 package com.beta.loyalty.dev;
 
 import com.beta.loyalty.dto.auth.TokenResponse;
-import com.beta.loyalty.security.CurrentUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -29,13 +28,13 @@ public class DevStaffShortcutController {
     public TokenResponse become(@RequestParam(required = false) UUID venueId,
                                 @RequestParam(required = false) String joinCode,
                                 @RequestParam(defaultValue = "false") boolean owner) {
-        return service.becomeStaff(CurrentUser.requirePrincipal().userId(), venueId, joinCode, owner);
+        return service.becomeStaff(venueId, joinCode, owner);
     }
 
     @PostMapping("/leave")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "Poništi: ugasi sve staff profile ovog naloga, da se pravi tok testira ispočetka")
     public void leave() {
-        service.leaveAll(CurrentUser.requirePrincipal().userId());
+        service.leaveAll();
     }
 }

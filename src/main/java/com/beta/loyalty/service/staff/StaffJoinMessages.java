@@ -15,6 +15,8 @@ public final class StaffJoinMessages {
             "Lokal ima previše zahteva na čekanju. Zamolite vlasnika da ih pregleda.";
     public static final String REQUEST_NOT_FOUND = "Zahtev ne postoji.";
     public static final String NOT_PENDING = "Zahtev je već rešen.";
+    public static final String ALREADY_OWNER = "Već ste vlasnik u ovoj firmi.";
+    public static final String TOO_MANY_REQUESTS = "Poslali ste previše zahteva. Pokušajte ponovo za sat vremena.";
 
     public static String alreadyStaffInTenant(String venueName) {
         return "Ova osoba već radi u lokalu „" + venueName + "“ iste firme. "

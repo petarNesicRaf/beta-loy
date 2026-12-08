@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -53,6 +54,18 @@ public class VenueJoinCodeService {
         return raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", "");
     }
 
+    /**
+     * Stored codes to look up for what someone typed, whatever they did with the dash: "DOCKER
+     * 7KQ4ZP", "docker7kq4zp", "DOCKER–7KQ4ZP" (copied en dash) all find "DOCKER-7KQ4ZP". The random
+     * part is always the last 6 characters, so the dash can be put back in the right place.
+     */
+    public static List<String> lookupKeys(String raw) {
+        String letters = normalize(raw).replaceAll("[^A-Z0-9]", "");
+        if (letters.length() <= RANDOM_LENGTH) return List.of();
+        return List.of(letters.substring(0, letters.length() - RANDOM_LENGTH) + "-"
+                + letters.substring(letters.length() - RANDOM_LENGTH));
+    }
+
     String newUniqueCode(String venueName) {
         String prefix = prefixOf(venueName);
         for (int i = 0; i < 20; i++) {
@@ -76,7 +89,7 @@ public class VenueJoinCodeService {
     }
 
     private Venue findForTenant(UUID tenantId, UUID venueId) {
-        return venueRepository.findByIdAndTenantId(venueId, tenantId)
+        return venueRepository.findByIdAndTenantIdForUpdate(venueId, tenantId) // locked: two first reads make one code
                 .orElseThrow(() -> new NotFoundException("Venue not found"));
     }
 

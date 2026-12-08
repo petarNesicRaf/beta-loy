@@ -14,6 +14,7 @@ import com.beta.loyalty.repository.staff.StaffJoinRequestRepository;
 import com.beta.loyalty.repository.staff.StaffUserRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.security.CurrentUser;
 import com.beta.loyalty.service.auth.AuthService;
 import com.beta.loyalty.service.auth.RefreshTokenService;
 import com.beta.loyalty.service.staff.StaffJoinService;
@@ -58,7 +59,10 @@ public class DevStaffShortcutService {
      * this venue. owner=true also gives the OWNER role (owner screens, approving requests).
      */
     @Transactional
-    public TokenResponse becomeStaff(UUID customerId, UUID venueId, String joinCode, boolean owner) {
+    public TokenResponse becomeStaff(UUID venueId, String joinCode, boolean owner) {
+        // Always the caller: the token at the end is issued by switchRole for the signed-in person,
+        // so the profile must be made for that same person.
+        UUID customerId = CurrentUser.requirePrincipal().userId();
         Venue venue = pickVenue(venueId, joinCode);
         UUID tenantId = venue.getTenant().getId();
 
@@ -72,8 +76,9 @@ public class DevStaffShortcutService {
         var request = staffJoinService.request(customerId, code);
         var approved = staffJoinService.approve(null, tenantId, request.id());
 
+        // approve() always leaves exactly {STAFF}; OWNER only when asked for this time.
         StaffUser staff = staffUserRepository.findById(approved.staffUserId()).orElseThrow();
-        if (owner && staff.getRoles().stream().noneMatch(r -> "OWNER".equals(r.getName()))) {
+        if (owner) {
             staff.getRoles().add(role(venue, "OWNER"));
         }
         log.warn("[DEV] staff shortcut: customer {} is now {} of venue {} ({})",
@@ -83,9 +88,11 @@ public class DevStaffShortcutService {
 
     /** Undoes it: every staff profile of this person disabled, pending requests cancelled. */
     @Transactional
-    public void leaveAll(UUID customerId) {
+    public void leaveAll() {
+        UUID customerId = CurrentUser.requirePrincipal().userId();
         for (StaffUser s : staffUserRepository.findAllByCustomer_Id(customerId)) {
             s.setStatus(StaffStatus.DISABLED);
+            s.getRoles().removeIf(r -> !"STAFF".equals(r.getName())); // no OWNER left behind
             assignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId()).forEach(a -> a.setActive(false));
             refreshTokenService.revokeAll(s.getId());
         }
@@ -102,7 +109,8 @@ public class DevStaffShortcutService {
             return venueRepository.findById(venueId).orElseThrow(() -> new NotFoundException("Venue not found"));
         }
         if (joinCode != null && !joinCode.isBlank()) {
-            return venueRepository.findByJoinCode(VenueJoinCodeService.normalize(joinCode))
+            return VenueJoinCodeService.lookupKeys(joinCode).stream()
+                    .map(venueRepository::findByJoinCode).flatMap(java.util.Optional::stream).findFirst()
                     .orElseThrow(() -> new NotFoundException("Venue not found"));
         }
         return venueRepository.findAll().stream()

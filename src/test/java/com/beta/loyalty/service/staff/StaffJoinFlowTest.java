@@ -22,6 +22,7 @@ import com.beta.loyalty.repository.staff.StaffUserRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
 import com.beta.loyalty.security.ratelimit.RedisCounter;
+import com.beta.loyalty.service.auth.RefreshTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,8 @@ class StaffJoinFlowTest {
     private final Map<String, Long> redis = new HashMap<>();
 
     private StaffJoinService service;
+    private RefreshTokenService refreshTokens;
+    private final List<UUID> locksTaken = new ArrayList<>();
     private VenueJoinCodeService codes;
 
     @BeforeEach
@@ -77,12 +80,16 @@ class StaffJoinFlowTest {
                 venues.stream().filter(v -> inv.getArgument(0).equals(v.getJoinCode())).findFirst());
         when(venueRepo.existsByJoinCode(anyString())).thenAnswer(inv ->
                 venues.stream().anyMatch(v -> inv.getArgument(0).equals(v.getJoinCode())));
-        when(venueRepo.findByIdAndTenantId(any(), any())).thenAnswer(inv -> venues.stream()
+        when(venueRepo.findByIdAndTenantIdForUpdate(any(), any())).thenAnswer(inv -> venues.stream()
                 .filter(v -> v.getId().equals(inv.getArgument(0)) && v.getTenant().getId().equals(inv.getArgument(1)))
                 .findFirst());
 
         CustomerRepository customerRepo = mock(CustomerRepository.class);
         when(customerRepo.getReferenceById(any())).thenAnswer(inv -> customers.get((UUID) inv.getArgument(0)));
+        when(customerRepo.findByIdForUpdate(any())).thenAnswer(inv -> {
+            locksTaken.add(inv.getArgument(0));
+            return Optional.ofNullable(customers.get((UUID) inv.getArgument(0)));
+        });
 
         StaffJoinRequestRepository reqRepo = mock(StaffJoinRequestRepository.class);
         when(reqRepo.save(any())).thenAnswer(inv -> {
@@ -100,10 +107,19 @@ class StaffJoinFlowTest {
                 .count());
         when(reqRepo.findByIdForUpdate(any())).thenAnswer(inv ->
                 requests.stream().filter(r -> r.getId().equals(inv.getArgument(0))).findFirst());
-        when(reqRepo.findAllByVenue_Tenant_IdOrderByRequestedAtDesc(any())).thenAnswer(inv -> requests.stream()
-                .filter(r -> r.getVenue().getTenant().getId().equals(inv.getArgument(0))).toList());
-        when(reqRepo.findAllByCustomer_IdOrderByRequestedAtDesc(any())).thenAnswer(inv -> requests.stream()
+        when(reqRepo.findByVenue_Tenant_Id(any(), any())).thenAnswer(inv -> page(requests.stream()
+                .filter(r -> r.getVenue().getTenant().getId().equals(inv.getArgument(0))).toList()));
+        when(reqRepo.findByVenue_Tenant_IdAndVenue_Id(any(), any(), any())).thenAnswer(inv -> page(requests.stream()
+                .filter(r -> r.getVenue().getTenant().getId().equals(inv.getArgument(0))
+                        && r.getVenue().getId().equals(inv.getArgument(1))).toList()));
+        when(reqRepo.findByVenue_Tenant_IdAndStatus(any(), any(), any())).thenAnswer(inv -> page(requests.stream()
+                .filter(r -> r.getVenue().getTenant().getId().equals(inv.getArgument(0))
+                        && r.getStatus() == inv.getArgument(1)).toList()));
+        when(reqRepo.findTop20ByCustomer_IdOrderByRequestedAtDesc(any())).thenAnswer(inv -> requests.stream()
                 .filter(r -> r.getCustomer().getId().equals(inv.getArgument(0))).toList());
+        when(reqRepo.findAllByCustomer_IdAndStatus(any(), any())).thenAnswer(inv -> requests.stream()
+                .filter(r -> r.getCustomer().getId().equals(inv.getArgument(0)) && r.getStatus() == inv.getArgument(1))
+                .toList());
 
         StaffUserRepository staffRepo = mock(StaffUserRepository.class);
         when(staffRepo.save(any())).thenAnswer(inv -> {
@@ -116,6 +132,8 @@ class StaffJoinFlowTest {
                 .filter(s -> s.getTenant().getId().equals(inv.getArgument(0)) && s.getCustomer() != null
                         && s.getCustomer().getId().equals(inv.getArgument(1)))
                 .findFirst());
+        when(staffRepo.findAllByCustomer_Id(any())).thenAnswer(inv -> staff.stream()
+                .filter(s -> s.getCustomer() != null && s.getCustomer().getId().equals(inv.getArgument(0))).toList());
         when(staffRepo.getReferenceById(any())).thenAnswer(inv -> {
             StaffUser s = new StaffUser();
             s.setId(inv.getArgument(0));
@@ -147,7 +165,9 @@ class StaffJoinFlowTest {
         when(counter.get(anyString())).thenAnswer(inv -> redis.getOrDefault((String) inv.getArgument(0), 0L));
         when(counter.increment(anyString(), anyLong())).thenAnswer(inv -> redis.merge(inv.getArgument(0), 1L, Long::sum));
 
-        service = new StaffJoinService(reqRepo, venueRepo, customerRepo, staffRepo, assignRepo, roleRepo, counter);
+        refreshTokens = mock(RefreshTokenService.class);
+        service = new StaffJoinService(reqRepo, venueRepo, customerRepo, staffRepo, assignRepo, roleRepo, counter,
+                refreshTokens);
         codes = new VenueJoinCodeService(venueRepo);
     }
 
@@ -226,7 +246,9 @@ class StaffJoinFlowTest {
             assertThat(staff).hasSize(1);
             StaffUser s = staff.get(0);
             assertThat(s.getCustomer().getId()).isEqualTo(marko);
-            assertThat(s.getDisplayName()).isEqualTo("Marko Marković");
+            assertThat(s.getDisplayName()).isNull();              // never copied ...
+            assertThat(s.nameToShow()).isEqualTo("Marko Marković"); // ... read through the account
+            assertThat(s.emailToShow()).isEqualTo("marko_marković@gmail.com");
             assertThat(s.getEmail()).isNull();          // no password login for this profile
             assertThat(s.getPasswordHash()).isNull();
             assertThat(s.getTenant()).isSameAs(tenant);
@@ -265,7 +287,7 @@ class StaffJoinFlowTest {
         void anOwnerOfAnotherBusinessCannotSeeOrDecideTheRequest() {
             StaffJoinRequestResponse r = service.request(person("Marko"), "DOCKER-AAA222");
 
-            assertThat(service.listForOwner(otherTenant.getId(), null, null)).isEmpty();
+            assertThat(service.listForOwner(otherTenant.getId(), null, null, ALL).getContent()).isEmpty();
             assertThatThrownBy(() -> service.approve(ownerId, otherTenant.getId(), r.id()))
                     .isInstanceOf(NotFoundException.class);
         }
@@ -276,9 +298,9 @@ class StaffJoinFlowTest {
             StaffJoinRequestResponse b = service.request(person("B"), "DOCKER-BBB333");
             service.reject(ownerId, tenant.getId(), b.id());
 
-            assertThat(service.listForOwner(tenant.getId(), null, null)).hasSize(2);
-            assertThat(service.listForOwner(tenant.getId(), dorcol.getId(), null)).hasSize(1);
-            assertThat(service.listForOwner(tenant.getId(), null, StaffJoinRequestStatus.PENDING))
+            assertThat(service.listForOwner(tenant.getId(), null, null, ALL).getContent()).hasSize(2);
+            assertThat(service.listForOwner(tenant.getId(), dorcol.getId(), null, ALL).getContent()).hasSize(1);
+            assertThat(service.listForOwner(tenant.getId(), null, StaffJoinRequestStatus.PENDING, ALL).getContent())
                     .singleElement().extracting(StaffJoinRequestResponse::name).isEqualTo("A");
         }
     }
@@ -340,7 +362,7 @@ class StaffJoinFlowTest {
         void codeIsCreatedOnceThenStaysUntilRegenerated() {
             Venue fresh = venue("Kafana Đerdap", null, tenant);
             VenueRepository repo = mock(VenueRepository.class);
-            when(repo.findByIdAndTenantId(fresh.getId(), tenant.getId())).thenReturn(Optional.of(fresh));
+            when(repo.findByIdAndTenantIdForUpdate(fresh.getId(), tenant.getId())).thenReturn(Optional.of(fresh));
             VenueJoinCodeService svc = new VenueJoinCodeService(repo);
 
             VenueJoinCodeResponse first = svc.get(tenant.getId(), fresh.getId());
@@ -367,7 +389,140 @@ class StaffJoinFlowTest {
         }
     }
 
+    @Nested
+    class ReviewFixes {
+
+        @Test
+        void reHireComesBackAsPlainStaffNotOwner() {
+            UUID marko = person("Marko");
+            service.approve(ownerId, tenant.getId(), service.request(marko, "DOCKER-AAA222").id());
+            StaffUser s = staff.get(0);
+            Role ownerRole = new Role();
+            ownerRole.setName("OWNER");
+            s.getRoles().add(ownerRole);          // owner promoted them ...
+            s.setStatus(StaffStatus.DISABLED);    // ... then let them go
+
+            service.approve(ownerId, tenant.getId(), service.request(marko, "DOCKER-AAA222").id());
+
+            assertThat(s.getRoles()).extracting(Role::getName).containsExactly("STAFF");
+        }
+
+        @Test
+        void activeOwnerCannotBeDemotedByAStaffRequest() {
+            UUID marko = person("Marko");
+            service.approve(ownerId, tenant.getId(), service.request(marko, "DOCKER-AAA222").id());
+            StaffUser s = staff.get(0);
+            Role ownerRole = new Role();
+            ownerRole.setName("OWNER");
+            s.getRoles().add(ownerRole);
+            assignments.forEach(a -> a.setActive(false)); // owners have no venue
+
+            assertThatThrownBy(() -> service.request(marko, "DOCKER-BBB333"))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage(StaffJoinMessages.ALREADY_OWNER);
+        }
+
+        @Test
+        void sendingAndApprovingLockThePerson() {
+            UUID marko = person("Marko");
+            StaffJoinRequestResponse r = service.request(marko, "DOCKER-AAA222");
+            service.approve(ownerId, tenant.getId(), r.id());
+
+            assertThat(locksTaken).containsExactly(marko, marko);
+        }
+
+        @Test
+        void approvingOneRequestClosesThePersonsOtherRequestsInThatBusiness() {
+            UUID marko = person("Marko");
+            StaffJoinRequestResponse a = service.request(marko, "DOCKER-AAA222");
+            StaffJoinRequestResponse b = service.request(marko, "DOCKER-BBB333");
+            StaffJoinRequestResponse other = service.request(marko, "SAINT-CCC444");
+
+            service.approve(ownerId, tenant.getId(), a.id());
+
+            assertThat(statusOf(b.id())).isEqualTo(StaffJoinRequestStatus.CANCELLED);
+            assertThat(statusOf(other.id())).isEqualTo(StaffJoinRequestStatus.PENDING); // other business
+        }
+
+        @Test
+        void secondApprovalForAnotherVenueOfTheSameBusinessIsRefused() {
+            // Both were pending; after the first approval (and its lock) the second sees the profile.
+            UUID marko = person("Marko");
+            StaffJoinRequestResponse a = service.request(marko, "DOCKER-AAA222");
+            StaffJoinRequestResponse b = service.request(marko, "DOCKER-BBB333");
+            service.approve(ownerId, tenant.getId(), a.id());
+            requests.stream().filter(r -> r.getId().equals(b.id())).findFirst().orElseThrow()
+                    .setStatus(StaffJoinRequestStatus.PENDING); // as if read before the cancel
+
+            assertThatThrownBy(() -> service.approve(ownerId, tenant.getId(), b.id()))
+                    .isInstanceOf(ConflictException.class);
+            assertThat(staff).hasSize(1);
+            assertThat(assignments.stream().filter(VenueStaffAssignment::isActive)).hasSize(1);
+        }
+
+        @Test
+        void deactivatedVenueCannotBeApproved() {
+            StaffJoinRequestResponse r = service.request(person("Marko"), "DOCKER-AAA222");
+            dorcol.setStatus(VenueStatus.INACTIVE);
+
+            assertThatThrownBy(() -> service.approve(ownerId, tenant.getId(), r.id()))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage(StaffJoinMessages.VENUE_INACTIVE);
+            assertThat(staff).isEmpty();
+        }
+
+        @Test
+        void deletingTheAccountEndsEveryStaffProfileAndHidesTheName() {
+            UUID marko = person("Marko Marković");
+            service.approve(ownerId, tenant.getId(), service.request(marko, "DOCKER-AAA222").id());
+            StaffJoinRequestResponse pending = service.request(marko, "SAINT-CCC444");
+            StaffUser s = staff.get(0);
+            s.setDisplayName("stara kopija imena");
+
+            service.endAllForPerson(marko);
+            customers.get(marko).setStatus(com.beta.loyalty.domain.enums.CustomerStatus.DISABLED);
+
+            assertThat(s.getStatus()).isEqualTo(StaffStatus.DISABLED);
+            assertThat(s.getDisplayName()).isNull();
+            assertThat(s.nameToShow()).isNull();
+            assertThat(s.emailToShow()).isNull();
+            assertThat(assignments).noneMatch(VenueStaffAssignment::isActive);
+            org.mockito.Mockito.verify(refreshTokens).revokeAll(s.getId());
+            assertThat(statusOf(pending.id())).isEqualTo(StaffJoinRequestStatus.CANCELLED);
+        }
+
+        @Test
+        void codeMatchesHoweverTheDashIsTyped() {
+            for (String typed : List.of("DOCKER AAA222", "docker-aaa222", "dockeraaa222", "DOCKER\u2013AAA222", " Docker _ AAA222 ")) {
+                StaffJoinRequestResponse r = service.request(person("P " + typed), typed);
+                assertThat(r.venueName()).as(typed).isEqualTo("Docker Dorćol");
+            }
+            assertThat(redis.keySet()).noneMatch(k -> k.startsWith("staff-join-miss")); // none counted as a wrong code
+        }
+
+        @Test
+        void sendCancelLoopsAreLimited() {
+            UUID marko = person("Marko");
+            for (int i = 0; i < StaffJoinService.MAX_NEW_REQUESTS; i++) {
+                service.cancel(marko, service.request(marko, "DOCKER-AAA222").id());
+            }
+            assertThatThrownBy(() -> service.request(marko, "DOCKER-AAA222"))
+                    .isInstanceOf(TooManyRequestsException.class);
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private static final org.springframework.data.domain.Pageable ALL =
+            org.springframework.data.domain.PageRequest.of(0, 50);
+
+    private static org.springframework.data.domain.Page<StaffJoinRequest> page(List<StaffJoinRequest> list) {
+        return new org.springframework.data.domain.PageImpl<>(list);
+    }
+
+    private StaffJoinRequestStatus statusOf(UUID requestId) {
+        return requests.stream().filter(r -> r.getId().equals(requestId)).findFirst().orElseThrow().getStatus();
+    }
 
     private UUID person(String name) {
         Customer c = new Customer();

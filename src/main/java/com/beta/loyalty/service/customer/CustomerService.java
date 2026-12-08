@@ -35,6 +35,7 @@ public class CustomerService {
     private final CustomerIdentityRepository customerIdentityRepository;
     private final PasswordEncoder passwordEncoder;
     private final com.beta.loyalty.service.auth.RefreshTokenService refreshTokenService;
+    private final com.beta.loyalty.service.staff.StaffJoinService staffJoinService;
 
     @Transactional(readOnly = true)
     public CustomerMeResponse me() {
@@ -103,6 +104,9 @@ public class CustomerService {
         // than resurrecting this disabled one.
         customerIdentityRepository.deleteByCustomer_Id(customerId);
         refreshTokenService.revokeAll(customerId); // end every session of the deleted account
+        // Staff profiles this person got through join requests end with the account: disabled,
+        // their sessions revoked, any copied name cleared, pending join requests cancelled.
+        staffJoinService.endAllForPerson(customerId);
         c.setStatus(CustomerStatus.DISABLED);
         c.setEmail(null);
         c.setPhone(null);

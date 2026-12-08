@@ -21,9 +21,14 @@ import com.beta.loyalty.repository.staff.StaffUserRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
 import com.beta.loyalty.security.ratelimit.RedisCounter;
+import com.beta.loyalty.service.auth.RefreshTokenService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +48,12 @@ import java.util.UUID;
  *       the venue; the person then switches to the staff role (AuthService.switchRole).</li>
  * </ol>
  * One person has at most one staff profile per tenant, working at one venue of it (the login
- * resolves a single venue for STAFF). Re-hiring someone who was disabled reuses their profile.
+ * resolves a single venue for STAFF). Re-hiring someone who was disabled reuses their profile, as
+ * plain STAFF again.
+ *
+ * Concurrency: everything that changes one person's requests/profiles (send, approve) first locks
+ * that person's customer row, so a double tap can't create two pending requests and two approvals
+ * at once can't give one person two profiles or two venues.
  */
 @Service
 @RequiredArgsConstructor
@@ -54,6 +64,9 @@ public class StaffJoinService {
     static final int MAX_PENDING_PER_VENUE = 20;
     static final int MAX_CODE_MISSES = 10;
     static final long CODE_MISS_WINDOW_SECONDS = 3600;
+    static final int MAX_NEW_REQUESTS = 10;              // per person per hour (send/cancel loops)
+    static final long NEW_REQUESTS_WINDOW_SECONDS = 3600;
+    static final int MAX_PAGE_SIZE = 100;
 
     private final StaffJoinRequestRepository requestRepository;
     private final VenueRepository venueRepository;
@@ -62,35 +75,32 @@ public class StaffJoinService {
     private final VenueStaffAssignmentRepository assignmentRepository;
     private final RoleRepository roleRepository;
     private final RedisCounter counter;
+    private final RefreshTokenService refreshTokenService;
 
     // ------------------------------------------------------------------ the person (customer token)
 
     @Transactional
     public StaffJoinRequestResponse request(UUID customerId, String rawJoinCode) {
-        ensureNotBlocked(customerId);
+        ensureUnder(missKey(customerId), MAX_CODE_MISSES, CODE_MISS_WINDOW_SECONDS, StaffJoinMessages.TOO_MANY_ATTEMPTS);
 
-        Venue venue = venueRepository.findByJoinCode(VenueJoinCodeService.normalize(rawJoinCode)).orElse(null);
+        Venue venue = VenueJoinCodeService.lookupKeys(rawJoinCode).stream()
+                .map(venueRepository::findByJoinCode)
+                .flatMap(Optional::stream)
+                .findFirst()
+                .orElse(null);
         if (venue == null) {
-            recordMiss(customerId);
+            bump(missKey(customerId), CODE_MISS_WINDOW_SECONDS);
             throw new NotFoundException(StaffJoinMessages.CODE_NOT_FOUND);
         }
         if (venue.getStatus() != VenueStatus.ACTIVE) {
             throw new ConflictException(StaffJoinMessages.VENUE_INACTIVE);
         }
 
-        UUID tenantId = venue.getTenant().getId();
-        Optional<StaffUser> existing = staffUserRepository.findByTenant_IdAndCustomer_Id(tenantId, customerId);
-        if (existing.isPresent() && existing.get().getStatus() == StaffStatus.ACTIVE) {
-            List<VenueStaffAssignment> active = assignmentRepository.findAllByStaffUserIdAndActiveTrue(existing.get().getId());
-            if (active.stream().anyMatch(a -> a.getVenue().getId().equals(venue.getId()))) {
-                throw new ConflictException(StaffJoinMessages.ALREADY_STAFF_HERE);
-            }
-            if (!active.isEmpty()) {
-                throw new ConflictException(StaffJoinMessages.alreadyStaffInTenant(active.get(0).getVenue().getName()));
-            }
-        }
+        Customer person = lockPerson(customerId);
+        requireNotWorkingInTenant(customerId, venue);
 
-        // Sending twice (double tap, reinstall) returns the request already waiting.
+        // Sending twice (double tap, reinstall) returns the request already waiting. The person's
+        // row is locked, so two concurrent sends see each other.
         Optional<StaffJoinRequest> pending = requestRepository
                 .findFirstByCustomer_IdAndVenue_IdAndStatus(customerId, venue.getId(), StaffJoinRequestStatus.PENDING);
         if (pending.isPresent()) return StaffJoinRequestResponse.from(pending.get());
@@ -98,19 +108,22 @@ public class StaffJoinService {
         if (requestRepository.countByVenue_IdAndStatus(venue.getId(), StaffJoinRequestStatus.PENDING) >= MAX_PENDING_PER_VENUE) {
             throw new ConflictException(StaffJoinMessages.TOO_MANY_PENDING);
         }
+        ensureUnder(newRequestsKey(customerId), MAX_NEW_REQUESTS, NEW_REQUESTS_WINDOW_SECONDS,
+                StaffJoinMessages.TOO_MANY_REQUESTS);
 
         StaffJoinRequest r = new StaffJoinRequest();
         r.setVenue(venue);
-        r.setCustomer(customerRepository.getReferenceById(customerId));
+        r.setCustomer(person);
         r.setStatus(StaffJoinRequestStatus.PENDING);
         r.setRequestedAt(OffsetDateTime.now());
         requestRepository.save(r);
+        bump(newRequestsKey(customerId), NEW_REQUESTS_WINDOW_SECONDS);
         return StaffJoinRequestResponse.from(r);
     }
 
     @Transactional(readOnly = true)
     public List<StaffJoinRequestResponse> mine(UUID customerId) {
-        return requestRepository.findAllByCustomer_IdOrderByRequestedAtDesc(customerId).stream()
+        return requestRepository.findTop20ByCustomer_IdOrderByRequestedAtDesc(customerId).stream()
                 .map(StaffJoinRequestResponse::from)
                 .toList();
     }
@@ -128,58 +141,68 @@ public class StaffJoinService {
 
     // ------------------------------------------------------------------ the owner
 
+    /** Newest first, filtered and paged in the database (at most 100 per page). */
     @Transactional(readOnly = true)
-    public List<StaffJoinRequestResponse> listForOwner(UUID tenantId, UUID venueId, StaffJoinRequestStatus status) {
-        return requestRepository.findAllByVenue_Tenant_IdOrderByRequestedAtDesc(tenantId).stream()
-                .filter(r -> venueId == null || r.getVenue().getId().equals(venueId))
-                .filter(r -> status == null || r.getStatus() == status)
-                .map(StaffJoinRequestResponse::from)
-                .toList();
+    public Page<StaffJoinRequestResponse> listForOwner(UUID tenantId, UUID venueId, StaffJoinRequestStatus status,
+                                                       Pageable pageable) {
+        Pageable p = PageRequest.of(pageable.getPageNumber(), Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE),
+                Sort.by(Sort.Direction.DESC, "requestedAt"));
+        Page<StaffJoinRequest> page;
+        if (venueId == null && status == null) page = requestRepository.findByVenue_Tenant_Id(tenantId, p);
+        else if (status == null) page = requestRepository.findByVenue_Tenant_IdAndVenue_Id(tenantId, venueId, p);
+        else if (venueId == null) page = requestRepository.findByVenue_Tenant_IdAndStatus(tenantId, status, p);
+        else page = requestRepository.findByVenue_Tenant_IdAndVenue_IdAndStatus(tenantId, venueId, status, p);
+        return page.map(StaffJoinRequestResponse::from);
     }
 
     /**
-     * Lets the person in: creates (or re-activates) their STAFF profile in this tenant, linked to
-     * their Google/Apple account, assigned to the request's venue. The request row is locked, so two
-     * owners approving at once can't create two profiles.
+     * Lets the person in: creates (or re-activates, as plain STAFF) their profile in this tenant,
+     * linked to their Google/Apple account, assigned to the request's venue. The person's other
+     * pending requests in this tenant are closed, since they could no longer be approved.
+     *
+     * @param ownerStaffId who approved; null only for the test shortcut (DevStaffShortcutService)
      */
     @Transactional
     public StaffJoinRequestResponse approve(UUID ownerStaffId, UUID tenantId, UUID requestId) {
         StaffJoinRequest r = lockForTenant(tenantId, requestId);
+        Customer person = lockPerson(r.getCustomer().getId());
         requirePending(r);
 
         Venue venue = r.getVenue();
-        Customer person = r.getCustomer();
-        StaffUser staff = staffUserRepository.findByTenant_IdAndCustomer_Id(tenantId, person.getId()).orElse(null);
+        if (venue.getStatus() != VenueStatus.ACTIVE) {
+            throw new ConflictException(StaffJoinMessages.VENUE_INACTIVE);
+        }
+        requireNotWorkingInTenant(person.getId(), venue);
 
-        if (staff != null) {
-            List<VenueStaffAssignment> active = assignmentRepository.findAllByStaffUserIdAndActiveTrue(staff.getId());
-            if (staff.getStatus() == StaffStatus.ACTIVE && !active.isEmpty()) {
-                boolean here = active.stream().anyMatch(a -> a.getVenue().getId().equals(venue.getId()));
-                throw new ConflictException(here ? StaffJoinMessages.ALREADY_STAFF_HERE
-                        : StaffJoinMessages.alreadyStaffInTenant(active.get(0).getVenue().getName()));
-            }
-            // Re-hire: someone the owner disabled (or left without a venue) comes back.
-            staff.setStatus(StaffStatus.ACTIVE);
-            active.forEach(a -> a.setActive(false));
-        } else {
-            Tenant tenant = venue.getTenant();
+        Tenant tenant = venue.getTenant();
+        StaffUser staff = staffUserRepository.findByTenant_IdAndCustomer_Id(tenantId, person.getId()).orElse(null);
+        if (staff == null) {
             staff = new StaffUser();
             staff.setTenant(tenant);
-            staff.setCustomer(person);
-            staff.setDisplayName(person.getDisplayName() != null ? person.getDisplayName() : person.getUsername());
-            staff.setStatus(StaffStatus.ACTIVE);
-            Set<Role> roles = new HashSet<>();
-            roles.add(staffRole(tenant));
-            staff.setRoles(roles);
-            staff = staffUserRepository.save(staff);
+            staff.setCustomer(person);   // name/email are read through this link, never copied
+        } else {
+            // Re-hire of someone disabled (or left without a venue): back as plain STAFF, whatever
+            // they were before - the owner approved a staff request, not a promotion.
+            assignmentRepository.findAllByStaffUserIdAndActiveTrue(staff.getId()).forEach(a -> a.setActive(false));
+            staff.setDisplayName(null);
         }
+        staff.setStatus(StaffStatus.ACTIVE);
+        staff.setRoles(new HashSet<>(Set.of(staffRole(tenant))));
+        staff = staffUserRepository.save(staff);
         assignTo(staff, venue);
 
+        OffsetDateTime now = OffsetDateTime.now();
         r.setStatus(StaffJoinRequestStatus.APPROVED);
-        // null = approved by the test shortcut (DevStaffShortcutService), not by an owner
         r.setDecidedBy(ownerStaffId == null ? null : staffUserRepository.getReferenceById(ownerStaffId));
-        r.setDecidedAt(OffsetDateTime.now());
+        r.setDecidedAt(now);
         r.setStaffUser(staff);
+
+        for (StaffJoinRequest other : requestRepository.findAllByCustomer_IdAndStatus(person.getId(), StaffJoinRequestStatus.PENDING)) {
+            if (!other.getId().equals(r.getId()) && other.getVenue().getTenant().getId().equals(tenantId)) {
+                other.setStatus(StaffJoinRequestStatus.CANCELLED);
+                other.setDecidedAt(now);
+            }
+        }
         log.info("Staff join request approved requestId={} venueId={} staffUserId={} by={}",
                 r.getId(), venue.getId(), staff.getId(), ownerStaffId);
         return StaffJoinRequestResponse.from(r);
@@ -195,7 +218,50 @@ public class StaffJoinService {
         return StaffJoinRequestResponse.from(r);
     }
 
+    // ------------------------------------------------------------------ account deletion
+
+    /**
+     * The person deleted their account: every staff profile linked to it is disabled and logged out
+     * everywhere, any copied name is cleared, pending requests are cancelled.
+     */
+    @Transactional
+    public void endAllForPerson(UUID customerId) {
+        for (StaffUser s : staffUserRepository.findAllByCustomer_Id(customerId)) {
+            s.setStatus(StaffStatus.DISABLED);
+            s.setDisplayName(null);
+            assignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId()).forEach(a -> a.setActive(false));
+            refreshTokenService.revokeAll(s.getId());
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        for (StaffJoinRequest r : requestRepository.findAllByCustomer_IdAndStatus(customerId, StaffJoinRequestStatus.PENDING)) {
+            r.setStatus(StaffJoinRequestStatus.CANCELLED);
+            r.setDecidedAt(now);
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    // Already an active staff member somewhere in this venue's business? (v1: one venue per business)
+    private void requireNotWorkingInTenant(UUID customerId, Venue venue) {
+        Optional<StaffUser> existing = staffUserRepository.findByTenant_IdAndCustomer_Id(venue.getTenant().getId(), customerId);
+        if (existing.isEmpty() || existing.get().getStatus() != StaffStatus.ACTIVE) return;
+        // An active owner has no venue assignment; approving a staff request must not demote them.
+        if (existing.get().getRoles().stream().anyMatch(role -> "OWNER".equals(role.getName()))) {
+            throw new ConflictException(StaffJoinMessages.ALREADY_OWNER);
+        }
+        List<VenueStaffAssignment> active = assignmentRepository.findAllByStaffUserIdAndActiveTrue(existing.get().getId());
+        if (active.stream().anyMatch(a -> a.getVenue().getId().equals(venue.getId()))) {
+            throw new ConflictException(StaffJoinMessages.ALREADY_STAFF_HERE);
+        }
+        if (!active.isEmpty()) {
+            throw new ConflictException(StaffJoinMessages.alreadyStaffInTenant(active.get(0).getVenue().getName()));
+        }
+    }
+
+    private Customer lockPerson(UUID customerId) {
+        return customerRepository.findByIdForUpdate(customerId)
+                .orElseThrow(() -> new NotFoundException("Customer not found"));
+    }
 
     private StaffJoinRequest lockForTenant(UUID tenantId, UUID requestId) {
         return requestRepository.findByIdForUpdate(requestId)
@@ -222,7 +288,7 @@ public class StaffJoinService {
         assignmentRepository.save(a);
     }
 
-    private Role staffRole(Tenant tenant) {
+    Role staffRole(Tenant tenant) {
         return roleRepository.findByTenantAndName(tenant, "STAFF").orElseGet(() -> {
             Role role = new Role();
             role.setTenant(tenant);
@@ -231,31 +297,33 @@ public class StaffJoinService {
         });
     }
 
-    // Wrong join codes per person; fails open like the rest of the rate limiting.
-    private void ensureNotBlocked(UUID customerId) {
+    // Redis counters; fail open like the rest of the rate limiting.
+    private void ensureUnder(String key, int max, long windowSeconds, String message) {
         try {
-            String key = missKey(customerId);
-            if (counter.get(key) >= MAX_CODE_MISSES) {
+            if (counter.get(key) >= max) {
                 long ttl = counter.ttlSeconds(key);
-                throw new TooManyRequestsException(StaffJoinMessages.TOO_MANY_ATTEMPTS,
-                        ttl > 0 ? ttl : CODE_MISS_WINDOW_SECONDS);
+                throw new TooManyRequestsException(message, ttl > 0 ? ttl : windowSeconds);
             }
         } catch (TooManyRequestsException e) {
             throw e;
         } catch (Exception e) {
-            log.warn("Join code guard unavailable, allowing (fail-open): {}", e.getMessage());
+            log.warn("Staff join limiter unavailable, allowing (fail-open): {}", e.getMessage());
         }
     }
 
-    private void recordMiss(UUID customerId) {
+    private void bump(String key, long windowSeconds) {
         try {
-            counter.increment(missKey(customerId), CODE_MISS_WINDOW_SECONDS);
+            counter.increment(key, windowSeconds);
         } catch (Exception e) {
-            log.warn("Join code guard unavailable, miss not recorded: {}", e.getMessage());
+            log.warn("Staff join limiter unavailable, not counted: {}", e.getMessage());
         }
     }
 
     private static String missKey(UUID customerId) {
         return "staff-join-miss:customer:" + customerId;
+    }
+
+    private static String newRequestsKey(UUID customerId) {
+        return "staff-join-new:customer:" + customerId;
     }
 }

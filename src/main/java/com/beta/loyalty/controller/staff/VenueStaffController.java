@@ -31,10 +31,11 @@ public class VenueStaffController {
     // --- Join requests: people who sent the venue's join code, waiting for the owner ---
 
     @GetMapping("/requests")
-    public java.util.List<com.beta.loyalty.dto.staff.StaffJoinRequestResponse> joinRequests(
+    public org.springframework.data.domain.Page<com.beta.loyalty.dto.staff.StaffJoinRequestResponse> joinRequests(
             @RequestParam(required = false) UUID venueId,
-            @RequestParam(required = false) com.beta.loyalty.domain.enums.StaffJoinRequestStatus status) {
-        return staffJoinService.listForOwner(currentTenantId(), venueId, status);
+            @RequestParam(required = false) com.beta.loyalty.domain.enums.StaffJoinRequestStatus status,
+            org.springframework.data.domain.Pageable pageable) {
+        return staffJoinService.listForOwner(currentTenantId(), venueId, status, pageable);
     }
 
     @PostMapping("/requests/{requestId}/approve")

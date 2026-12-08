@@ -50,6 +50,7 @@ class SwitchRoleTest {
     private StaffAuthRepository staffRepo;
     private VenueStaffAssignmentRepository assignmentRepo;
     private AuthService authService;
+    private RefreshTokenService refreshTokenService;
 
     private Customer marko;
     private final List<StaffUser> profiles = new ArrayList<>();
@@ -59,7 +60,7 @@ class SwitchRoleTest {
         customerRepo = mock(CustomerAuthRepository.class);
         staffRepo = mock(StaffAuthRepository.class);
         assignmentRepo = mock(VenueStaffAssignmentRepository.class);
-        RefreshTokenService refreshTokenService = mock(RefreshTokenService.class);
+        refreshTokenService = mock(RefreshTokenService.class);
         JwtService jwtService = mock(JwtService.class);
         JwtProperties jwtProps = mock(JwtProperties.class);
         when(jwtService.mintAccessToken(any(), any())).thenReturn("jwt");
@@ -154,6 +155,40 @@ class SwitchRoleTest {
         assertThatThrownBy(() -> authService.switchRole("CUSTOMER", null))
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessage("Ovaj nalog nije povezan sa Google/Apple nalogom.");
+    }
+
+    @Test
+    void staffSessionEndsWhenThePersonDeletesTheirAccount() {
+        StaffUser s = profile(StaffStatus.ACTIVE, UUID.randomUUID());
+        RefreshToken stored = new RefreshToken();
+        stored.setUserId(s.getId());
+        stored.setUserType(UserType.STAFF);
+        when(refreshTokenService.consume("rt")).thenReturn(stored);
+
+        assertThat(authService.refresh("rt").userId()).isEqualTo(s.getId()); // still fine
+
+        marko.setStatus(CustomerStatus.DISABLED);                              // account deleted
+        assertThatThrownBy(() -> authService.refresh("rt"))
+                .isInstanceOf(com.beta.loyalty.exception.UnauthorizedException.class);
+        org.mockito.Mockito.verify(refreshTokenService).revokeAll(s.getId());
+    }
+
+    @Test
+    void staffWithTwoVenuesIsNotOfferedARoleThatWouldFail() {
+        StaffUser s = profile(StaffStatus.ACTIVE, UUID.randomUUID());
+        Venue second = new Venue();
+        second.setId(UUID.randomUUID());
+        VenueStaffAssignment extra = new VenueStaffAssignment();
+        extra.setVenue(second);
+        extra.setStaffUser(s);
+        extra.setActive(true);
+        List<VenueStaffAssignment> both = new ArrayList<>(assignmentRepo.findAllByStaffUserIdAndActiveTrue(s.getId()));
+        both.add(extra);
+        when(assignmentRepo.findAllByStaffUserIdAndActiveTrue(s.getId())).thenReturn(both);
+        signedInAs(marko.getId(), UserType.CUSTOMER);
+
+        assertThat(authService.switchRole("CUSTOMER", null).availableRoles()).containsExactly("CUSTOMER");
+        assertThat(authService.staffProfiles()).isEmpty();
     }
 
     // ---------------------------------------------------------------- helpers

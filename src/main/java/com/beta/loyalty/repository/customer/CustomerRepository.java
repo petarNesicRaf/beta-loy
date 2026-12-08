@@ -14,6 +14,12 @@ import java.util.UUID;
 public interface CustomerRepository extends JpaRepository<Customer, UUID> {
     Optional<Customer> findByUsernameIgnoreCase(String username);
 
+    // Serializes everything the staff join flow does for one person (sending requests, approving
+    // them), so two concurrent approvals can't give one person two profiles/venues.
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Customer c where c.id = :id")
+    Optional<Customer> findByIdForUpdate(@Param("id") UUID id);
+
     // Phone doubles as a login identifier, so it must stay unique across customers.
     boolean existsByPhoneAndIdNot(String phone, UUID id);
 

@@ -23,9 +23,8 @@ public record StaffMemberResponse(
     public static StaffMemberResponse from(StaffUser u, List<UUID> venueIds) {
         return new StaffMemberResponse(
                 u.getId(),
-                // staff who joined with Google/Apple: the email of that account
-                u.getEmail() != null ? u.getEmail() : u.getCustomer() == null ? null : u.getCustomer().getEmail(),
-                u.getDisplayName(),
+                u.emailToShow(),   // joined with Google/Apple: that account's email
+                u.nameToShow(),
                 u.getCustomer() != null,
                 u.getStatus(),
                 u.getRoles().stream().map(Role::getName).collect(Collectors.toSet()),

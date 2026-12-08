@@ -19,6 +19,7 @@ import java.util.List;
 @Getter
 @Setter
 @Entity
+@org.hibernate.annotations.DynamicUpdate // a venue edit loaded earlier must not write back an old join_code
 @Table(name = "venues")
 public class Venue extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

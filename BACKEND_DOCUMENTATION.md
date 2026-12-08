@@ -804,7 +804,8 @@ links:
    `{ "joinCode": "DOCKER-7KQ4ZP" }` → `StaffJoinRequestResponse` (`PENDING`). Sending again returns the
    same request. `GET /api/v1/customer/staff-requests/mine` shows the status (poll while `PENDING`),
    `POST …/{id}/cancel` withdraws it.
-3. Owner decides: `GET /api/venue/staff/requests?venueId=&status=PENDING`, then
+3. Owner decides: `GET /api/venue/staff/requests?venueId=&status=PENDING&page=0&size=50` (a `Page`, newest
+   first, at most 100 per page), then
    `POST /api/venue/staff/requests/{id}/approve` or `/reject`.
 4. Approval creates a `STAFF` profile in the tenant, linked to the person's account (no email, no
    password), assigned to the venue. The person's next token has `availableRoles: ["CUSTOMER","STAFF"]`;
@@ -820,20 +821,36 @@ links:
 Rules:
 - One staff profile per person per business, at one venue of it (a STAFF token is bound to one venue).
   Asking for a second venue of the same business → `409`. Another business is fine.
-- Re-hiring someone the owner disabled reuses their profile (re-activated, moved to the new venue).
+- Re-hiring someone the owner disabled reuses their profile (re-activated, moved to the new venue) and
+  always as plain `STAFF` - an earlier OWNER role does not come back. An active owner can't send a
+  staff request in their own business (`409` "Već ste vlasnik u ovoj firmi.").
 - A request is decided once (row locked; second approve/reject → `409` "Zahtev je već rešen.").
-- At most 20 pending requests per venue (`409`). 10 wrong codes per person per hour → `429`.
+  Everything for one person (sending, approving) is serialized on that person, so a double tap makes
+  one request and two simultaneous approvals can't give two profiles/venues. Approving one request
+  cancels the person's other pending requests in that business. A deactivated venue can't be approved.
+- The code matches however the dash is typed: `DOCKER 7KQ4ZP`, `docker7kq4zp` → `DOCKER-7KQ4ZP`.
+- At most 20 pending requests per venue (`409`). 10 wrong codes per person per hour → `429`;
+  10 new requests per person per hour → `429`.
+- Name and email of a joined staff member are always read from their account, never copied. Deleting
+  the account disables all their staff profiles and ends their sessions; refresh of a staff session
+  whose account is deleted/disabled → `401`.
 - A staff member can't confirm their own reward (same account as the customer) → `403`
   "Ne možete potvrditi sopstvenu nagradu…"; the scanner preview shows it with `canConfirm: false`.
-- Disabling the profile (`PATCH /api/venue/staff/{id}/status`) ends their staff sessions; their
-  customer account is untouched.
+- Disabling the profile (`PATCH /api/venue/staff/{id}/status`) revokes their refresh tokens, so the
+  staff session ends when the current access token expires (at most 1 h); their customer account is
+  untouched.
+- `availableRoles`/`staff-profiles` only offer a staff profile that `switch-role` accepts (owner, or
+  staff with exactly one venue).
 
 #### Test shortcut (not in prod)
-With `app.dev.staff-shortcut-enabled=true` (default outside prod, env `DEV_STAFF_SHORTCUT_ENABLED`;
-startup fails if it is on under `prod`), a customer token can skip the owner's approval:
+Off by default everywhere. Turn it on only for a run that only the dev team can reach, with env
+`DEV_STAFF_SHORTCUT_ENABLED=true` (startup fails if it is on under `prod`); never on a server testers or
+store reviewers use, because anyone signed in could make themselves owner of any venue. When on, a
+customer token can skip the owner's approval (off → `404`):
 - `POST /api/v1/customer/dev/staff/become[?venueId=…|joinCode=…][&owner=true]` → staff `TokenResponse`
   right away (no parameter: first active venue by name). Runs the real request + approve + switch-role,
-  so `switch-role` back to `CUSTOMER` works. `owner=true` adds the OWNER role (owner screens).
+  so `switch-role` back to `CUSTOMER` works. `owner=true` adds the OWNER role (owner screens); without it
+  the result is always plain STAFF.
 - `POST /api/v1/customer/dev/staff/leave` → `204`, disables all staff profiles of the account and cancels
   pending requests, so the real join flow can be tested again from the start.
 

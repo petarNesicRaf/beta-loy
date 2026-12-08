@@ -163,10 +163,8 @@ public class AuthService {
                 .orElseThrow(() -> new NotFoundException("Staff not found"));
         String role = CurrentUser.isPlatformAdmin() ? "PLATFORM_ADMIN"
                 : CurrentUser.hasRole("OWNER") ? "OWNER" : "STAFF";
-        // Staff who joined with Google/Apple have no email of their own: show the linked account's.
-        Customer linked = staff.getCustomer();
-        String email = staff.getEmail() != null ? staff.getEmail() : linked == null ? null : linked.getEmail();
-        return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), email, staff.getDisplayName());
+        // Staff who joined with Google/Apple have no email/name of their own: the linked account's.
+        return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), staff.emailToShow(), staff.nameToShow());
     }
 
     // --- Social login (customers only): the provider proves identity, we issue our own JWT ---
@@ -292,7 +290,10 @@ public class AuthService {
         }
 
         StaffUser staff = staffRepo.findById(userId).orElse(null);
-        if (staff == null || staff.getStatus() == StaffStatus.DISABLED) {
+        // A profile that came from a join request lives only as long as the person's own account:
+        // once that is deleted/disabled, its staff sessions end too.
+        boolean personGone = staff != null && staff.getCustomer() != null && linkedActiveCustomer(staff) == null;
+        if (staff == null || staff.getStatus() == StaffStatus.DISABLED || personGone) {
             refreshTokenService.revokeAll(userId);
             throw new UnauthorizedException("Account is disabled");
         }
@@ -373,12 +374,13 @@ public class AuthService {
         return person;
     }
 
-    // Active staff profiles of this person that can actually log in (owners, or staff with a venue).
+    // Active staff profiles of this person that issueStaffToken accepts: owners, or staff with
+    // exactly one active venue (resolveVenueId refuses zero or several).
     private List<StaffUser> usableStaffProfiles(UUID customerId) {
         return staffRepo.findAllByCustomer_Id(customerId).stream()
                 .filter(s -> s.getStatus() == StaffStatus.ACTIVE)
                 .filter(s -> hasRole(s, "OWNER")
-                        || !venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId()).isEmpty())
+                        || venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId()).size() == 1)
                 .toList();
     }
 

@@ -36,8 +36,23 @@ public class StaffUser extends BaseEntity {
     @JoinColumn(name = "customer_id")
     Customer customer;
 
+    // Only for password accounts. For a linked profile the name is read from the person
+    // (nameToShow), so renaming or deleting the customer account is reflected right away.
     @Column(length = 120)
     String displayName;
+
+    /** Name to show for this profile; null once the linked person deleted their account. */
+    public String nameToShow() {
+        if (customer == null) return displayName;
+        if (customer.getStatus() == com.beta.loyalty.domain.enums.CustomerStatus.DISABLED) return null;
+        return customer.getDisplayName() != null ? customer.getDisplayName() : customer.getUsername();
+    }
+
+    /** Email to show: the account's own, or the linked person's. */
+    public String emailToShow() {
+        if (email != null || customer == null) return email;
+        return customer.getStatus() == com.beta.loyalty.domain.enums.CustomerStatus.DISABLED ? null : customer.getEmail();
+    }
 
     @Column(length = 255)
     String passwordHash;
