@@ -581,7 +581,7 @@ Base path: `/api/v1/customer/favorites`
 | `DELETE /{venueId}` | `204`; `404` not a favorite |
 
 ```json
-{ "venueId": "uuid", "name": "Coffee Corner", "address": "...", "city": "Belgrade", "type": "COFFEE", "balance": 150 }
+{ "venueId": "uuid", "name": "Coffee Corner", "address": "...", "city": "Belgrade", "type": "COFFEE", "balance": 150, "imageUrl": "https://res.cloudinary.com/.../venue.jpg" }
 ```
 
 ---
