@@ -21,6 +21,10 @@ public interface VenueRepository extends JpaRepository<Venue, UUID> {
     Optional<Venue> findByIdAndStatus(UUID id, VenueStatus status);
     boolean existsByIdAndStatus(UUID id, VenueStatus status);
     Optional<Venue> findByIdAndTenantId(UUID id, UUID tenantId);
+
+    Optional<Venue> findByJoinCode(String joinCode);
+
+    boolean existsByJoinCode(String joinCode);
     Page<Venue> findAllByTenantId(UUID tenantId, Pageable pageable);
 
     @Query("""

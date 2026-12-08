@@ -65,6 +65,11 @@ public class Venue extends BaseEntity {
     @Column(length = 255)
     String imagePath;
 
+    // Code the owner tells their staff ("Radim u lokalu"): staff send it with a join request that the
+    // owner then approves. Knowing it grants nothing by itself. Null until first shown to the owner.
+    @Column(name = "join_code", length = 20, unique = true)
+    String joinCode;
+
     @OneToMany(mappedBy = "venue", fetch = FetchType.LAZY)
     List<VenueStaffAssignment> staffAssignments = new ArrayList<>();
 

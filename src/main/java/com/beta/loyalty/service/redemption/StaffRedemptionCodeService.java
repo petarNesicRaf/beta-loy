@@ -42,6 +42,7 @@ public class StaffRedemptionCodeService {
     private final PointsAccountRepository pointsAccountRepository;
     private final RedemptionDecisionService decisionService;
     private final RedemptionCodeGuard guard;
+    private final com.beta.loyalty.repository.staff.StaffUserRepository staffUserRepository;
 
     /** After a scan: everything staff need to decide. Changes nothing. */
     @Transactional(readOnly = true)
@@ -57,10 +58,12 @@ public class StaffRedemptionCodeService {
 
         long balance = balanceOf(rr);
         boolean enough = balance >= rr.getPointsCostSnapshot();
-        String message = enough
-                ? RedemptionCodeMessages.READY_TO_CONFIRM
+        boolean own = staffUserRepository.findById(staffUserId)
+                .map(s -> RedemptionDecisionService.isOwnRequest(s, rr)).orElse(false);
+        String message = own ? RedemptionCodeMessages.OWN_REWARD
+                : enough ? RedemptionCodeMessages.READY_TO_CONFIRM
                 : RedemptionCodeMessages.insufficientPoints(balance, rr.getPointsCostSnapshot());
-        return toResponse(rr, RedemptionStatus.PENDING, balance, enough, message);
+        return toResponse(rr, RedemptionStatus.PENDING, balance, enough && !own, message);
     }
 
     /** "Potvrdi": debit the points and mark the reward as given. */

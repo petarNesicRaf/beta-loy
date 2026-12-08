@@ -14,4 +14,9 @@ public interface StaffUserRepository extends JpaRepository<StaffUser, UUID> {
     Page<StaffUser> findAllByTenantId(UUID tenantId, Pageable pageable);
     Optional<StaffUser> findByIdAndTenantId(UUID id, UUID tenantId);
     boolean existsByEmailAndTenantId(String email, UUID tenantId);
+
+    // Staff profiles of a person who signs in with Google/Apple (one per tenant at most).
+    java.util.List<StaffUser> findAllByCustomer_Id(UUID customerId);
+
+    Optional<StaffUser> findByTenant_IdAndCustomer_Id(UUID tenantId, UUID customerId);
 }

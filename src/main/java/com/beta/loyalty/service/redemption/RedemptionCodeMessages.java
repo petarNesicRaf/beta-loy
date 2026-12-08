@@ -26,6 +26,7 @@ public final class RedemptionCodeMessages {
     public static final String REJECTED_STAFF = "Zahtev je odbijen.";
     public static final String DAILY_LIMIT = "Mušterija je danas već iskoristila ovu nagradu maksimalan broj puta.";
     public static final String OUT_OF_STOCK = "Nagrade više nema na stanju.";
+    public static final String OWN_REWARD = "Ne možete potvrditi sopstvenu nagradu. Neka je potvrdi drugi konobar.";
 
     public static String insufficientPoints(long balance, long cost) {
         return "Mušterija nema dovoljno poena (ima " + balance + ", potrebno " + cost + ").";

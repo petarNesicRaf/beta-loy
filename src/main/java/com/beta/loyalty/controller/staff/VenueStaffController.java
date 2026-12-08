@@ -26,6 +26,30 @@ import java.util.UUID;
 @Tag(name = "Venue Staff", description = "Staff account provisioning and management within a tenant")
 public class VenueStaffController {
     private final VenueStaffService venueStaffService;
+    private final com.beta.loyalty.service.staff.StaffJoinService staffJoinService;
+
+    // --- Join requests: people who sent the venue's join code, waiting for the owner ---
+
+    @GetMapping("/requests")
+    public java.util.List<com.beta.loyalty.dto.staff.StaffJoinRequestResponse> joinRequests(
+            @RequestParam(required = false) UUID venueId,
+            @RequestParam(required = false) com.beta.loyalty.domain.enums.StaffJoinRequestStatus status) {
+        return staffJoinService.listForOwner(currentTenantId(), venueId, status);
+    }
+
+    @PostMapping("/requests/{requestId}/approve")
+    public com.beta.loyalty.dto.staff.StaffJoinRequestResponse approveJoinRequest(@PathVariable UUID requestId) {
+        var p = CurrentUser.requirePrincipal();
+        return staffJoinService.approve(p.userId(), p.tenantId(), requestId);
+    }
+
+    @PostMapping("/requests/{requestId}/reject")
+    public com.beta.loyalty.dto.staff.StaffJoinRequestResponse rejectJoinRequest(@PathVariable UUID requestId) {
+        var p = CurrentUser.requirePrincipal();
+        return staffJoinService.reject(p.userId(), p.tenantId(), requestId);
+    }
+
+    // --- Accounts ---
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

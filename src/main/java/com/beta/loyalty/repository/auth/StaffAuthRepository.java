@@ -8,4 +8,7 @@ import java.util.UUID;
 
 public interface StaffAuthRepository extends JpaRepository<StaffUser, UUID> {
     Optional<StaffUser> findByEmailIgnoreCase(String email);
+
+    // Staff profiles of a person who signs in with Google/Apple (customer account).
+    java.util.List<StaffUser> findAllByCustomer_Id(UUID customerId);
 }

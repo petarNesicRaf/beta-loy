@@ -112,4 +112,17 @@ public class AuthController {
     public TokenResponse refresh(@Valid @RequestBody RefreshRequest req) {
         return authService.refresh(req.refreshToken());
     }
+
+    // Authenticated (not in SecurityConfig's permitAll list): a person with a customer and a staff
+    // role swaps the current token for the other one. availableRoles in every TokenResponse says
+    // which roles there are.
+    @PostMapping("/switch-role")
+    public TokenResponse switchRole(@Valid @RequestBody com.beta.loyalty.dto.auth.SwitchRoleRequest req) {
+        return authService.switchRole(req.role(), req.staffUserId());
+    }
+
+    @GetMapping("/staff-profiles")
+    public java.util.List<com.beta.loyalty.dto.auth.StaffProfileResponse> staffProfiles() {
+        return authService.staffProfiles();
+    }
 }

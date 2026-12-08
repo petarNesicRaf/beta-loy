@@ -90,9 +90,13 @@ Every successful login/register/refresh returns a `TokenResponse`:
   "venueId": null,
   "roles": ["ROLE_CUSTOMER"],
   "refreshToken": "550e8400-e29b-41d4-a716-446655440000",
-  "refreshExpiresInSeconds": 2592000
+  "refreshExpiresInSeconds": 2592000,
+  "availableRoles": ["CUSTOMER", "STAFF"]
 }
 ```
+`availableRoles` lists the roles this person can switch to with `POST /switch-role`: `STAFF` appears
+for a customer whose join request an owner approved (see [Staff join](#staff-join-google--apple)), and
+`CUSTOMER` for such a staff token.
 
 | Token | Type | Lifetime | Storage |
 |-------|------|----------|---------|
@@ -153,6 +157,7 @@ POST /api/v1/auth/google
 POST /api/v1/auth/apple
 POST /api/v1/auth/apple/callback
 POST /api/v1/auth/refresh
+(POST /api/v1/auth/switch-role and GET /api/v1/auth/staff-profiles require a token)
 GET  /actuator/health
 ```
 
@@ -254,6 +259,20 @@ Disabling (`PATCH /api/venue/staff/{id}/status` → `DISABLED`) or deleting a st
 deleting their account (`DELETE /me`), end all of that user's sessions immediately. An access token
 already issued stays valid until it expires (at most 1 h).
 
+#### `POST /switch-role` → `TokenResponse` (authenticated)
+```json
+{ "role": "STAFF", "staffUserId": "uuid, only when the person works for more than one business" }
+```
+One person, two roles: the customer account they sign in with (Google/Apple) and the staff profile an
+owner approved. Returns a new token pair for the other role; the database is checked every time
+(disabled profile or no venue → no `STAFF`).
+- `403` "Nemate odobren pristup nijednom lokalu." / "Ovaj nalog nije povezan sa Google/Apple nalogom."
+  (a password-only staff account has no customer side).
+- `409` person works for several businesses and sent no `staffUserId` → `GET /staff-profiles`.
+
+#### `GET /staff-profiles` → `[{ staffUserId, tenantId, venueId, venueName, role }]` (authenticated)
+The businesses the current person can enter as staff, for a "choose venue" screen.
+
 #### `GET /me` → `200` (authenticated)
 Which UI shell to render. Not a security boundary.
 ```json
@@ -263,9 +282,11 @@ Which UI shell to render. Not a security boundary.
   "tenantId": "uuid | null",
   "venueId": "uuid | null",
   "email": "user@example.com",
-  "displayName": "John (customers only)"
+  "displayName": "John"
 }
 ```
+For staff who joined with Google/Apple, `email` is that account's email and `displayName` their name;
+for password staff `displayName` is null.
 
 Login failures: `401` invalid credentials or disabled account; `429` account locked (see
 [Rate Limiting](#rate-limiting)); `409` staff without exactly one venue assignment.
@@ -765,10 +786,56 @@ Base path: `/api/venue/staff`
 | `DELETE /{id}` | — | `204` |
 
 ```json
-{ "id": "uuid", "email": "cashier@biz.com", "status": "ACTIVE", "roles": ["STAFF"],
-  "venueIds": ["uuid"], "lastLoginAt": null }
+{ "id": "uuid", "email": "cashier@biz.com", "displayName": null, "googleOrAppleLinked": false,
+  "status": "ACTIVE", "roles": ["STAFF"], "venueIds": ["uuid"], "lastLoginAt": null }
 ```
-`409` if the email already exists in the tenant.
+`409` if the email already exists in the tenant. Creating password accounts here stays possible, but
+staff normally join on their own (below).
+
+#### Staff join (Google / Apple)
+
+Staff use their own phones and sign in with Google/Apple; the owner never creates passwords or sends
+links:
+1. Owner shows the venue's code: `GET /api/venue/venues/{venueId}/join-code` →
+   `{ venueId, venueName, joinCode: "DOCKER-7KQ4ZP" }` (created on first call;
+   `POST …/join-code/regenerate` makes a new one, the old stops working). The code only lets someone
+   ask; it can be said out loud or pinned in the kitchen.
+2. The person, signed in as a customer, sends it: `POST /api/v1/customer/staff-requests`
+   `{ "joinCode": "DOCKER-7KQ4ZP" }` → `StaffJoinRequestResponse` (`PENDING`). Sending again returns the
+   same request. `GET /api/v1/customer/staff-requests/mine` shows the status (poll while `PENDING`),
+   `POST …/{id}/cancel` withdraws it.
+3. Owner decides: `GET /api/venue/staff/requests?venueId=&status=PENDING`, then
+   `POST /api/venue/staff/requests/{id}/approve` or `/reject`.
+4. Approval creates a `STAFF` profile in the tenant, linked to the person's account (no email, no
+   password), assigned to the venue. The person's next token has `availableRoles: ["CUSTOMER","STAFF"]`;
+   `POST /api/v1/auth/switch-role {"role":"STAFF"}` gives the staff token.
+
+```json
+{ "id": "uuid", "venueId": "uuid", "venueName": "Docker Dorćol", "status": "PENDING",
+  "message": "Zahtev je poslat. Čeka se odobrenje vlasnika.",
+  "customerId": "uuid", "name": "Marko Marković", "username": "marko", "email": "marko@gmail.com",
+  "requestedAt": "…", "decidedAt": null, "staffUserId": null }
+```
+
+Rules:
+- One staff profile per person per business, at one venue of it (a STAFF token is bound to one venue).
+  Asking for a second venue of the same business → `409`. Another business is fine.
+- Re-hiring someone the owner disabled reuses their profile (re-activated, moved to the new venue).
+- A request is decided once (row locked; second approve/reject → `409` "Zahtev je već rešen.").
+- At most 20 pending requests per venue (`409`). 10 wrong codes per person per hour → `429`.
+- A staff member can't confirm their own reward (same account as the customer) → `403`
+  "Ne možete potvrditi sopstvenu nagradu…"; the scanner preview shows it with `canConfirm: false`.
+- Disabling the profile (`PATCH /api/venue/staff/{id}/status`) ends their staff sessions; their
+  customer account is untouched.
+
+#### Test shortcut (not in prod)
+With `app.dev.staff-shortcut-enabled=true` (default outside prod, env `DEV_STAFF_SHORTCUT_ENABLED`;
+startup fails if it is on under `prod`), a customer token can skip the owner's approval:
+- `POST /api/v1/customer/dev/staff/become[?venueId=…|joinCode=…][&owner=true]` → staff `TokenResponse`
+  right away (no parameter: first active venue by name). Runs the real request + approve + switch-role,
+  so `switch-role` back to `CUSTOMER` works. `owner=true` adds the OWNER role (owner screens).
+- `POST /api/v1/customer/dev/staff/leave` → `204`, disables all staff profiles of the account and cancels
+  pending requests, so the real join flow can be tested again from the start.
 
 ---
 
@@ -939,8 +1006,9 @@ Recomputes the analytics rollup tables for a date range.
 | Entity | Key fields |
 |--------|-----------|
 | `Tenant` | name, legalName, status |
-| `Venue` | tenant, name, pib, address, city, country, timezone, latitude, longitude, geoSource, status, type, imagePath |
-| `StaffUser` | tenant, email, passwordHash, status, roles (`OWNER`/`STAFF`/`PLATFORM_ADMIN`), lastLoginAt |
+| `Venue` | tenant, name, pib, address, city, country, timezone, latitude, longitude, geoSource, status, type, imagePath, joinCode |
+| `StaffUser` | tenant, email, passwordHash, customer (Google/Apple-linked person, unique per tenant), displayName, status, roles (`OWNER`/`STAFF`/`PLATFORM_ADMIN`), lastLoginAt |
+| `StaffJoinRequest` | venue, customer, status (`PENDING`/`APPROVED`/`REJECTED`/`CANCELLED`), requestedAt, decidedBy, decidedAt, staffUser |
 | `VenueStaffAssignment` | staffUser, venue, active, assignedAt |
 | `Customer` | email, username, displayName, phone, googleId, passwordHash (null for Google), status, createdAt |
 | `PointsAccount` | customer, venue, currentBalance — one per (customer, venue), created lazily |
@@ -1315,7 +1383,11 @@ No server-side QR image generation.
 - Poll `GET /customer/receipts/splits/pending` for incoming split requests.
 
 ### Staff app
-1. `POST /api/v1/auth/staff/login` → token contains `venueId`.
+1. Sign in with Google/Apple like a customer. No staff role yet → "Radim u lokalu": type the venue
+   code → `POST /api/v1/customer/staff-requests`, show "čeka se odobrenje" and poll
+   `GET …/staff-requests/mine`. When `availableRoles` contains `STAFF`, offer "Uđi kao konobar / kao
+   gost" → `POST /api/v1/auth/switch-role`; remember the choice and keep a switch in the menu.
+   (Password staff/owners: `POST /api/v1/auth/staff/login`.) The staff token contains `venueId`.
 2. **Scanner is the home screen**: scan the QR (or type the 6 digits) →
    `GET /api/staff/redemptions/codes/{code}?venueId=…` → show name, username, reward, cost, balance
    after and "Potvrdi"/"Odbij" (disable "Potvrdi" when `canConfirm` is false, show `message`) →

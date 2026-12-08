@@ -41,6 +41,7 @@ public class VenueController {
     private final StaffVenueService staffVenueService;
     private final VenueAssignmentService venueAssignmentService;
     private final StaffRedemptionService staffRedemptionService;
+    private final com.beta.loyalty.service.staff.VenueJoinCodeService joinCodeService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -126,6 +127,18 @@ public class VenueController {
             @PathVariable UUID venueId,
             @PathVariable UUID staffId) {
         venueAssignmentService.removeAssignment(currentTenantId(), venueId, staffId);
+    }
+
+    // --- Staff join code ("Radim u lokalu"): staff send it, the owner approves each request ---
+
+    @GetMapping("/{venueId}/join-code")
+    public com.beta.loyalty.dto.venue.VenueJoinCodeResponse joinCode(@PathVariable UUID venueId) {
+        return joinCodeService.get(currentTenantId(), venueId);
+    }
+
+    @PostMapping("/{venueId}/join-code/regenerate")
+    public com.beta.loyalty.dto.venue.VenueJoinCodeResponse regenerateJoinCode(@PathVariable UUID venueId) {
+        return joinCodeService.regenerate(currentTenantId(), venueId);
     }
 
     // --- Redemption history ---

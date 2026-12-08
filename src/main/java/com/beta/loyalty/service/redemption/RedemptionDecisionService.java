@@ -75,6 +75,12 @@ public class RedemptionDecisionService {
 
         StaffUser staffRef = staffUserRepository.getReferenceById(staffUserId);
 
+        // A staff member who is also a customer (same Google/Apple account) can't give themselves
+        // a reward - someone else on staff has to confirm it.
+        if (decisionType == DecisionType.APPROVE && isOwnRequest(staffRef, rr)) {
+            throw new com.beta.loyalty.exception.ForbiddenException(RedemptionCodeMessages.OWN_REWARD);
+        }
+
         RedemptionDecision decision = new RedemptionDecision();
         decision.setRedemptionRequest(rr);
         decision.setStaffUser(staffRef);
@@ -137,6 +143,11 @@ public class RedemptionDecisionService {
         rr.setStatus(RedemptionStatus.APPROVED);
         rr.setApprovedAt(now);
 
+    }
+
+    public static boolean isOwnRequest(StaffUser staff, RedemptionRequest rr) {
+        return staff != null && staff.getCustomer() != null && rr.getCustomer() != null
+                && staff.getCustomer().getId().equals(rr.getCustomer().getId());
     }
 
     private RedemptionRequestDto toDto(RedemptionRequest rr) {

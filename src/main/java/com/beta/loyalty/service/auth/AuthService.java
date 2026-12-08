@@ -163,7 +163,10 @@ public class AuthService {
                 .orElseThrow(() -> new NotFoundException("Staff not found"));
         String role = CurrentUser.isPlatformAdmin() ? "PLATFORM_ADMIN"
                 : CurrentUser.hasRole("OWNER") ? "OWNER" : "STAFF";
-        return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), staff.getEmail(), null);
+        // Staff who joined with Google/Apple have no email of their own: show the linked account's.
+        Customer linked = staff.getCustomer();
+        String email = staff.getEmail() != null ? staff.getEmail() : linked == null ? null : linked.getEmail();
+        return new AuthMeResponse(staff.getId(), role, p.tenantId(), p.venueId(), email, staff.getDisplayName());
     }
 
     // --- Social login (customers only): the provider proves identity, we issue our own JWT ---
@@ -296,6 +299,94 @@ public class AuthService {
         return issueStaffToken(staff); // roles and venue recomputed now
     }
 
+    // --- Switching between the customer and staff role of one person ---
+
+    /**
+     * A person who signs in with Google/Apple has a customer account and, once an owner approved
+     * their join request, one or more staff profiles linked to it. This swaps the current token for
+     * one of the other role, after checking in the database that the link and the profile are still
+     * valid (a disabled staff profile can't be switched to). staffUserId picks the profile when the
+     * person works for more than one business; see staffProfiles().
+     */
+    @Transactional
+    public TokenResponse switchRole(String role, UUID staffUserId) {
+        Customer person = currentPerson();
+        if ("CUSTOMER".equalsIgnoreCase(role)) {
+            return issueCustomerToken(person);
+        }
+        if (!"STAFF".equalsIgnoreCase(role)) {
+            throw new IllegalArgumentException("role must be CUSTOMER or STAFF");
+        }
+
+        List<StaffUser> profiles = usableStaffProfiles(person.getId());
+        if (profiles.isEmpty()) {
+            throw new ForbiddenException("Nemate odobren pristup nijednom lokalu.");
+        }
+        StaffUser staff;
+        if (staffUserId != null) {
+            staff = profiles.stream().filter(s -> s.getId().equals(staffUserId)).findFirst()
+                    .orElseThrow(() -> new ForbiddenException("Nemate pristup ovom lokalu."));
+        } else if (profiles.size() == 1) {
+            staff = profiles.get(0);
+        } else {
+            throw new ConflictException("Radite u više firmi - izaberite lokal (staffUserId).");
+        }
+        return issueStaffToken(staff);
+    }
+
+    /** The staff profiles the current person can switch to (for the "choose a venue" screen). */
+    @Transactional(readOnly = true)
+    public List<com.beta.loyalty.dto.auth.StaffProfileResponse> staffProfiles() {
+        Customer person = currentPerson();
+        return usableStaffProfiles(person.getId()).stream()
+                .map(s -> {
+                    var a = venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId());
+                    var venue = a.isEmpty() ? null : a.get(0).getVenue();
+                    return new com.beta.loyalty.dto.auth.StaffProfileResponse(
+                            s.getId(), s.getTenant().getId(),
+                            venue == null ? null : venue.getId(),
+                            venue == null ? null : venue.getName(),
+                            hasRole(s, "OWNER") ? "OWNER" : "STAFF");
+                })
+                .toList();
+    }
+
+    // The customer account behind the current token: the token's own user for a customer token,
+    // the linked account for a staff token. Password-only staff accounts have none.
+    private Customer currentPerson() {
+        AuthPrincipal p = CurrentUser.requirePrincipal();
+        UUID personId;
+        if (p.userType() == UserType.CUSTOMER) {
+            personId = p.userId();
+        } else {
+            personId = staffRepo.findById(p.userId())
+                    .map(StaffUser::getCustomer)
+                    .map(Customer::getId)
+                    .orElseThrow(() -> new ForbiddenException(
+                            "Ovaj nalog nije povezan sa Google/Apple nalogom."));
+        }
+        Customer person = customerRepo.findById(personId)
+                .orElseThrow(() -> new UnauthorizedException("Account not found"));
+        if (person.getStatus() == CustomerStatus.DISABLED) {
+            throw new UnauthorizedException("Account is disabled");
+        }
+        return person;
+    }
+
+    // Active staff profiles of this person that can actually log in (owners, or staff with a venue).
+    private List<StaffUser> usableStaffProfiles(UUID customerId) {
+        return staffRepo.findAllByCustomer_Id(customerId).stream()
+                .filter(s -> s.getStatus() == StaffStatus.ACTIVE)
+                .filter(s -> hasRole(s, "OWNER")
+                        || !venueStaffAssignmentRepository.findAllByStaffUserIdAndActiveTrue(s.getId()).isEmpty())
+                .toList();
+    }
+
+    private static Customer linkedActiveCustomer(StaffUser staff) {
+        Customer c = staff.getCustomer();
+        return c != null && c.getStatus() != CustomerStatus.DISABLED ? c : null;
+    }
+
     // --- Role-resolution + JWT issuance, decoupled from credential verification ---
     // Callers above prove identity (password check / Google ID token verify / freshly
     // registered); these two methods take an already-trusted Customer/StaffUser and turn it
@@ -319,7 +410,8 @@ public class AuthService {
                 null,
                 roles,
                 rt.getToken().toString(),
-                jwtProps.refreshTokenSeconds()
+                jwtProps.refreshTokenSeconds(),
+                usableStaffProfiles(customer.getId()).isEmpty() ? List.of("CUSTOMER") : List.of("CUSTOMER", "STAFF")
         );
     }
 
@@ -347,7 +439,8 @@ public class AuthService {
                 venueId,
                 roles,
                 rt.getToken().toString(),
-                jwtProps.refreshTokenSeconds()
+                jwtProps.refreshTokenSeconds(),
+                linkedActiveCustomer(staff) == null ? List.of("STAFF") : List.of("STAFF", "CUSTOMER")
         );
     }
 

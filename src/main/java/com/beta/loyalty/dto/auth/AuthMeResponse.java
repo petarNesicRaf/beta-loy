@@ -11,6 +11,6 @@ public record AuthMeResponse(
         UUID tenantId,      // null for CUSTOMER
         UUID venueId,       // null for CUSTOMER and OWNER
         String email,
-        String displayName  // customer only; null for STAFF/OWNER
+        String displayName  // customer name; for staff who joined with Google/Apple, their name
 ) {
 }

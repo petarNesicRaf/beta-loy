@@ -76,6 +76,7 @@ class RedemptionCodeFlowTest {
     private Reward coffeeB;
 
     private RedemptionRequestRepository rrRepo;
+    private StaffUserRepository staffRepo;
     private PointsService pointsService;
     private CustomerRedemptionCodeService customerService;
     private StaffRedemptionCodeService staffService;
@@ -150,7 +151,8 @@ class RedemptionCodeFlowTest {
                 rrRepo, assignRepo, rewardRepo, staffRepo, pointsService);
         customerService = new CustomerRedemptionCodeService(
                 rewardRepo, rrRepo, customerRepo, paRepo, new RedemptionCodeGenerator());
-        staffService = new StaffRedemptionCodeService(rrRepo, assignRepo, paRepo, decisionService, guard);
+        this.staffRepo = staffRepo;
+        staffService = new StaffRedemptionCodeService(rrRepo, assignRepo, paRepo, decisionService, guard, staffRepo);
     }
 
     // ---------------------------------------------------------------- customer creates a code
@@ -382,6 +384,30 @@ class RedemptionCodeFlowTest {
                     .hasMessage("Mušterija nema dovoljno poena (ima 60, potrebno 100).");
             verify(pointsService, never()).debitForRedemption(any(), any(), any(), any(), anyLong());
             assertThat(find(r.id()).getStatus()).isEqualTo(RedemptionStatus.PENDING);
+        }
+
+        @Test
+        void staffCannotConfirmTheirOwnReward() {
+            // staffA2 joined with the same Google account the customer uses
+            Customer self = new Customer();
+            self.setId(customerId);
+            StaffUser me = new StaffUser();
+            me.setId(staffA2);
+            me.setCustomer(self);
+            when(staffRepo.findById(staffA2)).thenReturn(Optional.of(me));
+            when(staffRepo.getReferenceById(staffA2)).thenReturn(me);
+            RedemptionCodeResponse r = customerService.create(customerId, venueA, coffeeA.getId());
+
+            StaffRedemptionCodeResponse p = staffService.preview(staffA2, venueA, r.code());
+            assertThat(p.canConfirm()).isFalse();
+            assertThat(p.message()).isEqualTo(RedemptionCodeMessages.OWN_REWARD);
+            assertThatThrownBy(() -> staffService.confirm(staffA2, venueA, r.code()))
+                    .isInstanceOf(ForbiddenException.class)
+                    .hasMessage(RedemptionCodeMessages.OWN_REWARD);
+            verify(pointsService, never()).debitForRedemption(any(), any(), any(), any(), anyLong());
+
+            // a colleague can
+            assertThat(staffService.confirm(staffA, venueA, r.code()).status()).isEqualTo(RedemptionStatus.APPROVED);
         }
 
         @Test

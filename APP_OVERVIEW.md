@@ -54,7 +54,7 @@ Platform admin registruje novi biznis: naziv, PIB, email i lozinku vlasnika i pr
 
 ## Staff (konobar ili kasir)
 
-Staff nalog pravi vlasnik i dodeljuje ga jednom ili više objekata. Staff vidi i radi samo u objektima kojima je dodeljen.
+Konobar koristi svoj telefon i prijavljuje se Google-om ili Apple-om, kao i mušterija. U aplikaciji izabere **„Radim u lokalu“** i unese **kod lokala** koji mu je dao vlasnik. Vlasnik u svom delu vidi zahtev (ime i email) i **odobrava** ga ili odbija; vlasnik ne pravi naloge ni lozinke. Posle odobrenja konobar bira „Uđi kao konobar“ ili „Uđi kao gost“, jer isti nalog može i da skuplja poene. Jedna osoba radi u jednom lokalu iste firme. Konobar ne može sam sebi da potvrdi nagradu. Kad vlasnik deaktivira konobara, njegov staff pristup odmah prestaje. Staff vidi i radi samo u objektu kome je dodeljen.
 
 - **Skener nagrada** (glavni ekran): konobar skenira QR sa telefona mušterije ili ukuca kod od 6 cifara. Odmah vidi ime i korisničko ime mušterije, nagradu, cenu i koliko će joj poena ostati, i bira **„Potvrdi“** ili **„Odbij“**. Posle potvrde se vraća na skener.
 - Kod važi samo jednom i samo u svom objektu; ako dva konobara skeniraju isti kod, samo jedan može da ga potvrdi. Ako mušterija nema dovoljno poena, konobar to vidi i ne može da potvrdi. Pamti se koji konobar je potvrdio koju nagradu.

@@ -16,15 +16,28 @@ import java.util.Set;
 @Getter
 @Setter
 @Entity
-@Table(name = "staff_users")
+@Table(name = "staff_users",
+        uniqueConstraints = @UniqueConstraint(name = "ux_staff_tenant_customer",
+                columnNames = {"tenant_id", "customer_id"}))
 public class StaffUser extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "tenant_id", nullable = false)
     Tenant tenant;
 
+    // Password accounts (owners, older staff) log in with this. Staff who joined with Google/Apple
+    // through a join request have no email/password here: they are the linked customer below.
     @Column(length = 320)
     String email;
+
+    // The person behind a staff profile that was created from an approved join request: they sign
+    // in with Google/Apple as this customer and switch to the staff role. One profile per tenant.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "customer_id")
+    Customer customer;
+
+    @Column(length = 120)
+    String displayName;
 
     @Column(length = 255)
     String passwordHash;

@@ -13,6 +13,8 @@ import java.util.stream.Collectors;
 public record StaffMemberResponse(
         UUID id,
         String email,
+        String displayName,
+        boolean googleOrAppleLinked,
         StaffStatus status,
         Set<String> roles,
         List<UUID> venueIds,
@@ -21,7 +23,10 @@ public record StaffMemberResponse(
     public static StaffMemberResponse from(StaffUser u, List<UUID> venueIds) {
         return new StaffMemberResponse(
                 u.getId(),
-                u.getEmail(),
+                // staff who joined with Google/Apple: the email of that account
+                u.getEmail() != null ? u.getEmail() : u.getCustomer() == null ? null : u.getCustomer().getEmail(),
+                u.getDisplayName(),
+                u.getCustomer() != null,
                 u.getStatus(),
                 u.getRoles().stream().map(Role::getName).collect(Collectors.toSet()),
                 venueIds,
