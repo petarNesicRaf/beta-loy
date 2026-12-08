@@ -34,6 +34,7 @@ public class CustomerService {
     private final RedemptionRequestRepository redemptionRequestRepository;
     private final CustomerIdentityRepository customerIdentityRepository;
     private final PasswordEncoder passwordEncoder;
+    private final com.beta.loyalty.service.auth.RefreshTokenService refreshTokenService;
 
     @Transactional(readOnly = true)
     public CustomerMeResponse me() {
@@ -101,6 +102,7 @@ public class CustomerService {
         // signing in again with the same Google/Apple account creates a brand-new customer rather
         // than resurrecting this disabled one.
         customerIdentityRepository.deleteByCustomer_Id(customerId);
+        refreshTokenService.revokeAll(customerId); // end every session of the deleted account
         c.setStatus(CustomerStatus.DISABLED);
         c.setEmail(null);
         c.setPhone(null);

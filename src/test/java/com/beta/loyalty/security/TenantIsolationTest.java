@@ -70,7 +70,7 @@ class TenantIsolationTest {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         VenueStaffService service = new VenueStaffService(
                 staffUserRepository, roleRepository, tenantRepository, venueRepository,
-                assignmentRepository, passwordEncoder);
+                assignmentRepository, passwordEncoder, mock(com.beta.loyalty.service.auth.RefreshTokenService.class));
 
         UUID callerTenantId = UUID.randomUUID();
         UUID foreignVenueId = UUID.randomUUID();
@@ -96,7 +96,7 @@ class TenantIsolationTest {
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
         VenueStaffService service = new VenueStaffService(
                 staffUserRepository, roleRepository, tenantRepository, venueRepository,
-                assignmentRepository, passwordEncoder);
+                assignmentRepository, passwordEncoder, mock(com.beta.loyalty.service.auth.RefreshTokenService.class));
 
         UUID callerTenantId = UUID.randomUUID();
         UUID foreignStaffId = UUID.randomUUID();

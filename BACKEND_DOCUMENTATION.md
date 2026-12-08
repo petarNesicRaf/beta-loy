@@ -245,7 +245,14 @@ which hands the result back to the app, and the app then calls `POST /apple` wit
 ```json
 { "refreshToken": "550e8400-..." }
 ```
-The old refresh token is revoked; a new pair is returned.
+The old refresh token is revoked; a new pair is returned. The account is re-read on every refresh:
+- disabled or deleted account → `401` and all of its refresh tokens are deleted (the app must log in again);
+- roles and the staff venue are recomputed, so an owner's change (promotion, new venue) shows up in the
+  next token; staff with no active venue left → `409`.
+
+Disabling (`PATCH /api/venue/staff/{id}/status` → `DISABLED`) or deleting a staff member, and a customer
+deleting their account (`DELETE /me`), end all of that user's sessions immediately. An access token
+already issued stays valid until it expires (at most 1 h).
 
 #### `GET /me` → `200` (authenticated)
 Which UI shell to render. Not a security boundary.

@@ -10,7 +10,6 @@ import com.beta.loyalty.dto.auth.GoogleLoginRequest;
 import com.beta.loyalty.exception.NotFoundException;
 import com.beta.loyalty.security.AuthProperties;
 import com.beta.loyalty.service.auth.AuthService;
-import com.beta.loyalty.service.auth.RefreshTokenService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -41,7 +40,6 @@ public class AuthController {
     private static final List<String> APPLE_CALLBACK_PARAMS = List.of("code", "id_token", "state", "user", "error");
 
     private final AuthService authService;
-    private final RefreshTokenService refreshTokenService;
     private final AuthProperties authProperties;
 
     // Open, unauthenticated customer self-signup. Can only ever produce ROLE_CUSTOMER -
@@ -112,6 +110,6 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public TokenResponse refresh(@Valid @RequestBody RefreshRequest req) {
-        return refreshTokenService.rotate(req.refreshToken());
+        return authService.refresh(req.refreshToken());
     }
 }

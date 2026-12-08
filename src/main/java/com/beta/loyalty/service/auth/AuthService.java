@@ -29,6 +29,7 @@ import com.beta.loyalty.domain.CustomerIdentity;
 import com.beta.loyalty.domain.enums.CustomerStatus;
 import com.beta.loyalty.domain.enums.StaffStatus;
 import com.beta.loyalty.domain.StaffUser;
+import com.beta.loyalty.domain.RefreshToken;
 import lombok.AllArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -262,6 +263,37 @@ public class AuthService {
             throw new UnauthorizedException("Invalid credentials");
         }
         return issueStaffToken(staff);
+    }
+
+    // --- Refresh: re-check the account, never trust the old token's claims ---
+
+    /**
+     * Swaps a refresh token for a new pair. The account is read again from the database, so a
+     * disabled or deleted account can no longer refresh (its sessions are ended), and role / venue
+     * changes made by the owner take effect on the next refresh instead of being copied forward
+     * from the token issued at login.
+     * A 401/409 here must still commit: the presented token stays spent and revocations stick.
+     */
+    @Transactional(noRollbackFor = {UnauthorizedException.class, ConflictException.class})
+    public TokenResponse refresh(String rawRefreshToken) {
+        RefreshToken rt = refreshTokenService.consume(rawRefreshToken);
+        UUID userId = rt.getUserId();
+
+        if (rt.getUserType() == UserType.CUSTOMER) {
+            Customer customer = customerRepo.findById(userId).orElse(null);
+            if (customer == null || customer.getStatus() == CustomerStatus.DISABLED) {
+                refreshTokenService.revokeAll(userId);
+                throw new UnauthorizedException("Account is disabled");
+            }
+            return issueCustomerToken(customer);
+        }
+
+        StaffUser staff = staffRepo.findById(userId).orElse(null);
+        if (staff == null || staff.getStatus() == StaffStatus.DISABLED) {
+            refreshTokenService.revokeAll(userId);
+            throw new UnauthorizedException("Account is disabled");
+        }
+        return issueStaffToken(staff); // roles and venue recomputed now
     }
 
     // --- Role-resolution + JWT issuance, decoupled from credential verification ---

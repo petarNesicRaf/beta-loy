@@ -17,6 +17,7 @@ import com.beta.loyalty.repository.staff.StaffUserRepository;
 import com.beta.loyalty.repository.tenant.TenantRepository;
 import com.beta.loyalty.repository.venue.VenueRepository;
 import com.beta.loyalty.repository.venue.VenueStaffAssignmentRepository;
+import com.beta.loyalty.service.auth.RefreshTokenService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -45,6 +46,7 @@ public class VenueStaffService {
     private final VenueRepository venueRepository;
     private final VenueStaffAssignmentRepository assignmentRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
 
     @Transactional
     public StaffMemberResponse createStaff(UUID tenantId, CreateStaffRequest req) {
@@ -91,6 +93,9 @@ public class VenueStaffService {
     public StaffMemberResponse updateStatus(UUID tenantId, UUID id, UpdateStaffStatusRequest req) {
         StaffUser staff = findForTenant(tenantId, id);
         staff.setStatus(req.status());
+        if (req.status() == StaffStatus.DISABLED) {
+            refreshTokenService.revokeAll(staff.getId()); // log them out everywhere
+        }
         return StaffMemberResponse.from(staff, venueIdsOf(staff));
     }
 
@@ -117,6 +122,7 @@ public class VenueStaffService {
     public void deleteMember(UUID tenantId, UUID id) {
         StaffUser staff = findForTenant(tenantId, id);
         staff.setStatus(StaffStatus.DISABLED);
+        refreshTokenService.revokeAll(staff.getId()); // log them out everywhere
     }
 
     private List<UUID> venueIdsOf(StaffUser staff) {
