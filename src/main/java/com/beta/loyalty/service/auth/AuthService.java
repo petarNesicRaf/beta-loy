@@ -100,11 +100,12 @@ public class AuthService {
             Optional<StaffUser> staffMatch = staffRepo.findByEmailIgnoreCase(req.identifier());
             if (staffMatch.isPresent()) {
                 StaffUser staff = staffMatch.get();
-                if (staff.getStatus() == StaffStatus.DISABLED) {
-                    throw new UnauthorizedException("Staff user is disabled");
-                }
+                // Password first: without it, nobody learns whether the account is disabled.
                 if (!passwordEncoder.matches(req.password(), staff.getPasswordHash())) {
                     throw new UnauthorizedException("Invalid credentials");
+                }
+                if (staff.getStatus() == StaffStatus.DISABLED) {
+                    throw new UnauthorizedException("Staff user is disabled");
                 }
                 return issueStaffToken(staff);
             }
@@ -112,11 +113,11 @@ public class AuthService {
 
         assertCustomerPasswordLoginEnabled();
         Customer customer = findCustomerByIdentifier(req.identifier());
-        if (customer.getStatus() == CustomerStatus.DISABLED) {
-            throw new UnauthorizedException("Customer is disabled");
-        }
         if (!passwordEncoder.matches(req.password(), customer.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
+        }
+        if (customer.getStatus() == CustomerStatus.DISABLED) {
+            throw new UnauthorizedException("Customer is disabled");
         }
         return issueCustomerToken(customer);
     }
@@ -194,7 +195,9 @@ public class AuthService {
             customer = new Customer();
             customer.setStatus(CustomerStatus.ACTIVE);
             customer.setUsername(generateUsername(oidc.email(), fullName));
-            if (oidc.email() != null && !oidc.email().isBlank()) {
+            // Keep customer emails unique: if a (password) account already has this email, the new
+            // social account doesn't copy it (it stays on the CustomerIdentity). No linking either.
+            if (oidc.email() != null && !oidc.email().isBlank() && !customerRepo.existsByEmailIgnoreCase(oidc.email())) {
                 customer.setEmail(oidc.email());
             }
             if (fullName != null && !fullName.isBlank()) {
@@ -242,11 +245,11 @@ public class AuthService {
     private TokenResponse doCustomerLogin(LoginRequest req) {
         assertCustomerPasswordLoginEnabled();
         Customer customer = findCustomerByIdentifier(req.identifier());
-        if (customer.getStatus() == CustomerStatus.DISABLED) {
-            throw new UnauthorizedException("Customer is disabled");
-        }
         if (!passwordEncoder.matches(req.password(), customer.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
+        }
+        if (customer.getStatus() == CustomerStatus.DISABLED) {
+            throw new UnauthorizedException("Customer is disabled");
         }
         return issueCustomerToken(customer);
     }
@@ -257,11 +260,11 @@ public class AuthService {
 
     private TokenResponse doStaffLogin(LoginRequest req) {
         StaffUser staff = findStaffByIdentifier(req.identifier());
-        if (staff.getStatus() == StaffStatus.DISABLED) {
-            throw new UnauthorizedException("Staff user is disabled");
-        }
         if (!passwordEncoder.matches(req.password(), staff.getPasswordHash())) {
             throw new UnauthorizedException("Invalid credentials");
+        }
+        if (staff.getStatus() == StaffStatus.DISABLED) {
+            throw new UnauthorizedException("Staff user is disabled");
         }
         return issueStaffToken(staff);
     }
@@ -476,16 +479,22 @@ public class AuthService {
     private Customer findCustomerByIdentifier(String identifier) {
         if (identifier == null || identifier.isBlank()) throw new UnauthorizedException("Invalid credentials");
 
-        return (identifier.contains("@")
-                ? customerRepo.findByEmailIgnoreCase(identifier)
-                : customerRepo.findByPhone(identifier)
-        ).orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
+        if (!identifier.contains("@")) {
+            return customerRepo.findByPhone(identifier).orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
+        }
+        // Customer email is not unique (older Google/Apple sign-ups copied an email a password
+        // account already had): password login wants the account that has a password.
+        List<Customer> matches = customerRepo.findAllByEmailIgnoreCase(identifier);
+        return matches.stream().filter(c -> c.getPasswordHash() != null).findFirst()
+                .or(() -> matches.stream().findFirst())
+                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
     }
 
     private StaffUser findStaffByIdentifier(String identifier) {
         if (identifier == null || identifier.isBlank() || !identifier.contains("@")) throw new UnauthorizedException("Invalid credentials");
 
-        return staffRepo.findByEmailIgnoreCase(identifier).orElseThrow(() -> new NotFoundException("User not found"));
+        // Same answer as a wrong password: the response must not reveal which staff emails exist.
+        return staffRepo.findByEmailIgnoreCase(identifier).orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
     }
 
     private boolean looksLikeEmail(String identifier) {

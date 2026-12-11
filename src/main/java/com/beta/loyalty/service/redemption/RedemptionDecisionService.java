@@ -33,6 +33,7 @@ public class RedemptionDecisionService {
     private final RewardRepository rewardRepository;
     private final StaffUserRepository staffUserRepository;
     private final PointsService pointsLedgerService;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
 
     @Transactional
@@ -59,6 +60,12 @@ public class RedemptionDecisionService {
 
         if (rr.getStatus() != RedemptionStatus.PENDING) return toDto(rr);
 
+        // A code request is approved only by scanning the customer's code (proof they are at the
+        // counter, guessing protection). The queue may still reject it, never approve it.
+        if (rr.getCode() != null && req.decision() == DecisionType.APPROVE) {
+            throw new com.beta.loyalty.exception.ConflictException(RedemptionCodeMessages.CONFIRM_BY_SCANNING);
+        }
+
         applyDecision(staffUserId, rr, req.decision(), req.reason(), now);
         return toDto(rr);
     }
@@ -71,6 +78,17 @@ public class RedemptionDecisionService {
      */
     public void applyDecision(UUID staffUserId, RedemptionRequest rr, DecisionType decisionType,
                               String reason, OffsetDateTime now) {
+        decideAndDebit(staffUserId, rr, decisionType, reason, now);
+        // Push to the customer once this commits (an APPROVE may have ended REJECTED: say that).
+        boolean approved = rr.getStatus() == RedemptionStatus.APPROVED;
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.RedemptionDecided(
+                rr.getCustomer().getId(), rr.getId(), rr.getVenue().getId(), rr.getVenue().getName(),
+                rr.getReward().getName(), approved,
+                approved ? null : RedemptionCodeMessages.rejectReasonForCustomer(rr)));
+    }
+
+    private void decideAndDebit(UUID staffUserId, RedemptionRequest rr, DecisionType decisionType,
+                                String reason, OffsetDateTime now) {
         UUID venueId = rr.getVenue().getId();
 
         StaffUser staffRef = staffUserRepository.getReferenceById(staffUserId);
@@ -99,8 +117,12 @@ public class RedemptionDecisionService {
 
         // daily limit (hard check at approval time)
         if (reward.getPerCustomerLimitPerDay() != null) {
-            OffsetDateTime from = now.toLocalDate().atStartOfDay().atOffset(now.getOffset());
-            OffsetDateTime to = from.plusDays(1);
+            // "Today" is the venue's day (Belgrade by default), not the server's (UTC in Docker):
+            // otherwise a 1/day reward could be taken at 00:30 and again at 01:30 local time.
+            java.time.ZoneId zone = venueZone(rr.getVenue());
+            java.time.ZonedDateTime localNow = now.atZoneSameInstant(zone);
+            OffsetDateTime from = localNow.toLocalDate().atStartOfDay(zone).toOffsetDateTime();
+            OffsetDateTime to = localNow.toLocalDate().plusDays(1).atStartOfDay(zone).toOffsetDateTime();
 
             long used = redemptionRequestRepository.countApprovedOrFulfilledInRange(
                     rr.getCustomer().getId(),
@@ -143,6 +165,17 @@ public class RedemptionDecisionService {
         rr.setStatus(RedemptionStatus.APPROVED);
         rr.setApprovedAt(now);
 
+    }
+
+    static java.time.ZoneId venueZone(com.beta.loyalty.domain.Venue venue) {
+        try {
+            if (venue != null && venue.getTimezone() != null && !venue.getTimezone().isBlank()) {
+                return java.time.ZoneId.of(venue.getTimezone());
+            }
+        } catch (java.time.DateTimeException ignored) {
+            // bad value stored: fall back below
+        }
+        return java.time.ZoneId.of("Europe/Belgrade");
     }
 
     public static boolean isOwnRequest(StaffUser staff, RedemptionRequest rr) {

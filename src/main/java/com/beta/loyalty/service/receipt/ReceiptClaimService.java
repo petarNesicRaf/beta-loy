@@ -61,6 +61,7 @@ public class ReceiptClaimService {
     private final PointsService pointsService;
     private final PointsRuleRepository pointsRuleRepository;
     private final ReceiptDataResolver receiptDataResolver;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     //scan tj ulazna tacka za racune
     //pravi racun, pravi claim,
@@ -84,13 +85,20 @@ public class ReceiptClaimService {
         Receipt receipt = lockOrCreateReceipt(venueRef, data.externalReceiptId(), data.issuedAt(),
                 data.amount(), data.currency(), receiptHash);
 
-        ReceiptClaim claim = lockOrCreateClaim(customerRef, venueRef, receipt);
+        ClaimLookup lookup = lockOrCreateClaim(customerRef, venueRef, receipt);
+        ReceiptClaim claim = lookup.claim();
 
         // If claim already finalized/approved earlier, return without re-awarding.
         // (Ledger idempotency also protects, but returning early is cleaner.)
         // todo bolje da vrati neuspesna transakcija nego 0 poena,uspesna
         if (claim.getFinalizedAt() != null) {
             return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), 0L);
+        }
+        // A not-finalized claim is only ours to finish if this call just created it. One that
+        // existed before is a split waiting for friends (or someone else's claim in progress):
+        // finalizing it here would pay the whole receipt again on top of the split shares.
+        if (!lookup.createdNow()) {
+            throw new ConflictException("Receipt already claimed");
         }
 
         long points = calculatePoints(data.amount(), venueRef.getId());
@@ -164,10 +172,13 @@ public class ReceiptClaimService {
                 : receiptRepository.findForUpdate(venueId, hash);
     }
 
-    private ReceiptClaim lockOrCreateClaim(Customer customerRef, Venue venueRef, Receipt receipt) {
+    private record ClaimLookup(ReceiptClaim claim, boolean createdNow) {}
+
+    private ClaimLookup lockOrCreateClaim(Customer customerRef, Venue venueRef, Receipt receipt) {
         // We don't have a "FOR UPDATE" query for claim by receipt; unique(receipt_id) handles concurrency.
+        // (The receipt row itself is locked by the caller, so claims of one receipt are serialized.)
         var existing = claimRepository.findByReceipt_Id(receipt.getId());
-        if (existing.isPresent()) return existing.get();
+        if (existing.isPresent()) return new ClaimLookup(existing.get(), false);
 
         try {
             ReceiptClaim created = new ReceiptClaim();
@@ -179,11 +190,11 @@ public class ReceiptClaimService {
 
             claimRepository.saveAndFlush(created);
 
-            return claimRepository.findByReceipt_Id(receipt.getId())
-                    .orElseThrow(() -> new IllegalStateException("Claim created but not found"));
+            return new ClaimLookup(claimRepository.findByReceipt_Id(receipt.getId())
+                    .orElseThrow(() -> new IllegalStateException("Claim created but not found")), true);
         } catch (DataIntegrityViolationException e) {
-            return claimRepository.findByReceipt_Id(receipt.getId())
-                    .orElseThrow(() -> new IllegalStateException("Claim exists but not found"));
+            return new ClaimLookup(claimRepository.findByReceipt_Id(receipt.getId())
+                    .orElseThrow(() -> new IllegalStateException("Claim exists but not found")), false);
         }
     }
 
@@ -348,6 +359,14 @@ public class ReceiptClaimService {
         if (initiatorPoints > 0) {
             pointsService.earn(initiatorId, venueRef.getId(), initiatorPoints,
                     LedgerSourceType.RECEIPT_CLAIM, initiatorAllocation.getId());
+        }
+
+        // Each friend gets a push to accept their share (sent after commit).
+        String fromName = initiatorRef.getDisplayName() != null ? initiatorRef.getDisplayName() : initiatorRef.getUsername();
+        for (ReceiptClaimAllocation a : allocations) {
+            if (a == initiatorAllocation) continue;
+            events.publishEvent(new com.beta.loyalty.notification.PushEvents.SplitReceived(a.getRecipientCustomer().getId(), a.getId(),
+                    claim.getId(), fromName, venueRef.getName(), a.getAllocatedPoints()));
         }
 
         return ReceiptClaimSplitResponse.from(claim);

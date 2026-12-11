@@ -80,6 +80,8 @@ class RedemptionCodeFlowTest {
     private PointsService pointsService;
     private CustomerRedemptionCodeService customerService;
     private StaffRedemptionCodeService staffService;
+    private RedemptionDecisionService decisionService;
+    private final List<Object> published = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -147,10 +149,11 @@ class RedemptionCodeFlowTest {
         when(counter.increment(anyString(), anyLong())).thenAnswer(inv -> redis.merge(inv.getArgument(0), 1L, Long::sum));
         RedemptionCodeGuard guard = new RedemptionCodeGuard(counter, 10, 30, 600);
 
-        RedemptionDecisionService decisionService = new RedemptionDecisionService(
-                rrRepo, assignRepo, rewardRepo, staffRepo, pointsService);
+        decisionService = new RedemptionDecisionService(
+                rrRepo, assignRepo, rewardRepo, staffRepo, pointsService, published::add);
         customerService = new CustomerRedemptionCodeService(
-                rewardRepo, rrRepo, customerRepo, paRepo, new RedemptionCodeGenerator());
+                rewardRepo, rrRepo, customerRepo, paRepo, new RedemptionCodeGenerator(),
+                mock(com.beta.loyalty.repository.venue.VenueRepository.class));
         this.staffRepo = staffRepo;
         staffService = new StaffRedemptionCodeService(rrRepo, assignRepo, paRepo, decisionService, guard, staffRepo);
     }
@@ -257,7 +260,8 @@ class RedemptionCodeFlowTest {
             RedemptionCodeResponse fresh = customerService.create(customerId, venueA, cakeA.getId());
             assertThat(fresh.id()).isNotEqualTo(r.id());
             assertThat(fresh.status()).isEqualTo(RedemptionStatus.PENDING);
-            assertThat(find(r.id()).getStatus()).isEqualTo(RedemptionStatus.EXPIRED);
+            // the old row is left to the sweep job (writing it here could deadlock with a confirm)
+            assertThat(find(r.id()).effectiveStatus(java.time.OffsetDateTime.now())).isEqualTo(RedemptionStatus.EXPIRED);
         }
     }
 
@@ -303,6 +307,23 @@ class RedemptionCodeFlowTest {
         }
 
         @Test
+        void confirmAndRejectNotifyTheCustomer() {
+            RedemptionCodeResponse r = customerService.create(customerId, venueA, coffeeA.getId());
+            staffService.confirm(staffA, venueA, r.code());
+            RedemptionCodeResponse r2 = customerService.create(customerId, venueA, cakeA.getId());
+            staffService.reject(staffA, venueA, r2.code(), "Nema više kolača");
+
+            assertThat(published).hasSize(2);
+            var approved = (com.beta.loyalty.notification.PushEvents.RedemptionDecided) published.get(0);
+            assertThat(approved.customerId()).isEqualTo(customerId);
+            assertThat(approved.approved()).isTrue();
+            assertThat(approved.rewardName()).isEqualTo("Kafa");
+            var rejected = (com.beta.loyalty.notification.PushEvents.RedemptionDecided) published.get(1);
+            assertThat(rejected.approved()).isFalse();
+            assertThat(rejected.reason()).isEqualTo("Nema više kolača");
+        }
+
+        @Test
         void rejectTakesNothing() {
             RedemptionCodeResponse r = customerService.create(customerId, venueA, coffeeA.getId());
 
@@ -314,6 +335,19 @@ class RedemptionCodeFlowTest {
             RedemptionCodeResponse customerView = customerService.current(customerId, venueA).orElseThrow();
             assertThat(customerView.status()).isEqualTo(RedemptionStatus.REJECTED);
             assertThat(customerView.rejectReason()).isEqualTo("Nema više kafe");
+        }
+
+        @Test
+        void codeRequestCannotBeApprovedFromTheOldQueueWithoutScanning() {
+            RedemptionCodeResponse r = customerService.create(customerId, venueA, coffeeA.getId());
+
+            assertThatThrownBy(() -> decisionService.decide(staffA, r.id(),
+                    new com.beta.loyalty.dto.redemption.DecideRedemptionRequest(
+                            com.beta.loyalty.domain.enums.DecisionType.APPROVE, null)))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessage(RedemptionCodeMessages.CONFIRM_BY_SCANNING);
+            verify(pointsService, never()).debitForRedemption(any(), any(), any(), any(), anyLong());
+            assertThat(staffService.confirm(staffA, venueA, r.code()).status()).isEqualTo(RedemptionStatus.APPROVED);
         }
 
         @Test
@@ -449,6 +483,17 @@ class RedemptionCodeFlowTest {
         }
 
         @Test
+        void rescanningAUsedOrExpiredCodeIsNotCountedAsAGuess() {
+            RedemptionCodeResponse r = customerService.create(customerId, venueA, coffeeA.getId());
+            staffService.confirm(staffA, venueA, r.code());
+            for (int i = 0; i < 15; i++) {
+                assertThatThrownBy(() -> staffService.preview(staffA, venueA, r.code()))
+                        .hasMessage("Kod je već iskorišćen.");
+            }
+            assertThat(redis).isEmpty();
+        }
+
+        @Test
         void venueWideLimitStopsPoolingAttemptsAcrossStaffAccounts() {
             redis.put("redeem-code-miss:venue:" + venueA, 30L);
             assertThatThrownBy(() -> staffService.preview(staffA2, venueA, "123456"))
@@ -472,7 +517,8 @@ class RedemptionCodeFlowTest {
             RedemptionCodeGenerator fixed = mock(RedemptionCodeGenerator.class);
             when(fixed.next()).thenReturn("111111", "111111", "222222");
             CustomerRedemptionCodeService svc = new CustomerRedemptionCodeService(
-                    mockRewardRepo(), rrRepo, mockCustomerRepo(), mockPointsRepo(), fixed);
+                    mockRewardRepo(), rrRepo, mockCustomerRepo(), mockPointsRepo(), fixed,
+                    mock(com.beta.loyalty.repository.venue.VenueRepository.class));
             UUID otherCustomer = UUID.randomUUID();
 
             String first = svc.create(customerId, venueA, coffeeA.getId()).code();

@@ -34,7 +34,7 @@ public class OnboardingService {
 
     @Transactional
     public OnboardingResponse register(OnboardingRequest req) {
-        if (staffUserRepository.existsByEmail(req.business().email())) {
+        if (staffUserRepository.existsByEmailIgnoreCase(req.business().email().trim())) {
             throw new ConflictException("Email already in use");
         }
 
@@ -54,7 +54,7 @@ public class OnboardingService {
         // 3. StaffUser (owner)
         StaffUser owner = new StaffUser();
         owner.setTenant(tenant);
-        owner.setEmail(req.business().email());
+        owner.setEmail(req.business().email().trim().toLowerCase(java.util.Locale.ROOT));
         owner.setPasswordHash(passwordEncoder.encode(req.business().password()));
         owner.setStatus(StaffStatus.ACTIVE);
         owner.setRoles(Set.of(ownerRole));

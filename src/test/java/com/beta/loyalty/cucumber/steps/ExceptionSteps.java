@@ -27,6 +27,14 @@ public class ExceptionSteps {
                 .hasMessageContaining(message);
     }
 
+    // Business-rule violations are ConflictException (HTTP 409), not IllegalStateException (500).
+    @Then("a ConflictException is thrown with message {string}")
+    public void conflictExceptionWithMessage(String message) {
+        assertThat(ScenarioContext.getException())
+                .isInstanceOf(com.beta.loyalty.exception.ConflictException.class)
+                .hasMessageContaining(message);
+    }
+
     @Then("an IllegalStateException is thrown with message {string}")
     public void illegalStateExceptionWithMessage(String message) {
         assertThat(ScenarioContext.getException())

@@ -50,8 +50,11 @@ public class VenueStaffService {
 
     @Transactional
     public StaffMemberResponse createStaff(UUID tenantId, CreateStaffRequest req) {
-        if (staffUserRepository.existsByEmailAndTenantId(req.email(), tenantId)) {
-            throw new ConflictException("A staff member with this email already exists in your tenant");
+        // Unique across ALL tenants: login looks staff up by email platform-wide, so a duplicate in
+        // another business would break (or hijack) that person's login.
+        String email = req.email().trim().toLowerCase(java.util.Locale.ROOT);
+        if (staffUserRepository.existsByEmailIgnoreCase(email)) {
+            throw new ConflictException("A staff account with this email already exists");
         }
 
         Venue venue = venueRepository.findByIdAndTenantId(req.venueId(), tenantId)
@@ -61,7 +64,7 @@ public class VenueStaffService {
 
         StaffUser staff = new StaffUser();
         staff.setTenant(tenant);
-        staff.setEmail(req.email());
+        staff.setEmail(email);
         staff.setPasswordHash(passwordEncoder.encode(req.password()));
         staff.setStatus(StaffStatus.ACTIVE);
         staff.setRoles(Set.of(getOrCreateRole(tenant, "STAFF")));

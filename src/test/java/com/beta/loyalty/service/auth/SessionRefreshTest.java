@@ -239,6 +239,7 @@ class SessionRefreshTest {
         void aTokenCanBeUsedOnlyOnce() {
             RefreshToken rt = token(false, OffsetDateTime.now().plusDays(1));
             when(repo.findByToken(rt.getToken())).thenReturn(Optional.of(rt));
+            when(repo.markUsed(org.mockito.ArgumentMatchers.eq(rt.getToken()), any())).thenReturn(1);
 
             assertThat(service.consume(rt.getToken().toString()).isRevoked()).isTrue();
             assertThatThrownBy(() -> service.consume(rt.getToken().toString()))

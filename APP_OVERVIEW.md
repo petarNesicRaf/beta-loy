@@ -114,4 +114,4 @@ Dashboard je dostupan samo vlasniku i prikazuje se po objektu, za izabrani perio
 - Poeni za nagradu se skidaju tek kad konobar potvrdi kod, a kod ističe posle 5 minuta.
 - Staff vidi samo objekte kojima je dodeljen, a nijedan biznis ne vidi podatke drugog.
 - Previše neuspešnih prijava privremeno zaključava nalog na 15 minuta.
-- Nema push notifikacija: aplikacija sama proverava promene statusa (na primer da li je nagrada odobrena ili da li je stigao split).
+- Push obaveštenja stižu kad konobar potvrdi ili odbije nagradu, kad prijatelj podeli račun ili pošalje/prihvati zahtev za prijateljstvo, kad vlasnik odobri ili odbije zahtev konobara, i vlasniku kad novi konobar traži pristup. Dok je ekran sa QR kodom otvoren, aplikacija i dalje sama proverava status, jer je to brže.

@@ -15,7 +15,7 @@ Feature: Redemption Requests
     Given an inactive reward
     And no existing request for idempotency key "idem-003"
     When the customer creates a redemption request with idempotency key "idem-003"
-    Then an IllegalStateException is thrown with message "Reward not active"
+    Then a ConflictException is thrown with message "Reward not active"
 
   Scenario: Staff approves a pending redemption request
     Given a PENDING redemption request with 100 points cost
@@ -28,4 +28,4 @@ Feature: Redemption Requests
     Given a PENDING redemption request with 100 points cost
     And the staff member is assigned to the venue
     When the staff member tries to fulfill the redemption request
-    Then an IllegalStateException is thrown with message "Can only fulfill approved request"
+    Then a ConflictException is thrown with message "Can only fulfill approved request"

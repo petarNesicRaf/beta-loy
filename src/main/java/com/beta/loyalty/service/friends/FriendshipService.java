@@ -23,6 +23,7 @@ import java.util.UUID;
 public class FriendshipService {
     private final CustomerRepository customerRepository;
     private final CustomerFriendshipRepository friendshipRepository;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
 
     @Transactional
@@ -57,7 +58,9 @@ public class FriendshipService {
             existing.setStatus(FriendshipStatus.PENDING);
             existing.setRequestedBy(meEntity);
             existing.setRespondedAt(null);
-            return toDto(me, friendshipRepository.save(existing));
+            CustomerFriendship reopened = friendshipRepository.save(existing);
+            events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, reopened.getId(), nameOf(meEntity)));
+            return toDto(me, reopened);
         }
 
         CustomerFriendship f = new CustomerFriendship();
@@ -67,7 +70,13 @@ public class FriendshipService {
         f.setRequestedBy(meEntity);
         f.setRespondedAt(null);
 
-        return toDto(me, friendshipRepository.save(f));
+        CustomerFriendship saved = friendshipRepository.save(f);
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, saved.getId(), nameOf(meEntity)));
+        return toDto(me, saved);
+    }
+
+    private static String nameOf(Customer c) {
+        return c.getDisplayName() != null ? c.getDisplayName() : c.getUsername();
     }
 
     @Transactional
@@ -86,7 +95,10 @@ public class FriendshipService {
 
         f.setStatus(FriendshipStatus.ACCEPTED);
         f.setRespondedAt(OffsetDateTime.now());
-        return toDto(me, friendshipRepository.save(f));
+        CustomerFriendship saved = friendshipRepository.save(f);
+        Customer accepter = f.getCustomerA().getId().equals(me) ? f.getCustomerA() : f.getCustomerB();
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestAccepted(f.getRequestedBy().getId(), saved.getId(), nameOf(accepter)));
+        return toDto(me, saved);
     }
 
     @Transactional

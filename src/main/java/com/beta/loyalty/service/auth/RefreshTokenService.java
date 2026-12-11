@@ -38,9 +38,10 @@ public class RefreshTokenService {
      * Checks a refresh token and uses it up (single use: rotation prevents replay). Returns the
      * spent token so the caller can issue a fresh pair - AuthService.refresh, which re-reads the
      * account from the database instead of trusting what this token recorded at login.
-     * Runs in its own transaction so the token stays spent even if issuing the new pair fails.
+     * Joins the caller's transaction; a refused token must not mark it rollback-only (the caller
+     * turns UnauthorizedException into a 401 and commits), hence noRollbackFor.
      */
-    @Transactional
+    @Transactional(noRollbackFor = UnauthorizedException.class)
     public RefreshToken consume(String rawToken) {
         UUID tokenUuid;
         try {
@@ -55,12 +56,16 @@ public class RefreshTokenService {
         if (rt.isRevoked()) {
             throw new UnauthorizedException("Refresh token has been revoked");
         }
-        if (rt.getExpiresAt().isBefore(OffsetDateTime.now())) {
+        OffsetDateTime now = OffsetDateTime.now();
+        if (rt.getExpiresAt().isBefore(now)) {
             throw new UnauthorizedException("Refresh token has expired");
         }
-
+        // The checks above read without a lock; this conditional update is what makes it single use.
+        if (refreshTokenRepository.markUsed(tokenUuid, now) != 1) {
+            throw new UnauthorizedException("Refresh token has been revoked");
+        }
         rt.setRevoked(true);
-        return refreshTokenRepository.save(rt);
+        return rt;
     }
 
     /**

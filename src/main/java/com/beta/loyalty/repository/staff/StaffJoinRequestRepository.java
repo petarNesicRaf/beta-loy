@@ -45,6 +45,9 @@ public interface StaffJoinRequestRepository extends JpaRepository<StaffJoinReque
     org.springframework.data.domain.Page<StaffJoinRequest> findByVenue_Tenant_IdAndVenue_IdAndStatus(
             UUID tenantId, UUID venueId, StaffJoinRequestStatus status, org.springframework.data.domain.Pageable pageable);
 
+    @Query("select r.customer.id from StaffJoinRequest r where r.id = :id")
+    Optional<UUID> findCustomerIdById(@Param("id") UUID id);
+
     // Approve/reject/cancel lock the request so two owners (or owner + the person cancelling)
     // can't decide it twice.
     @Lock(LockModeType.PESSIMISTIC_WRITE)

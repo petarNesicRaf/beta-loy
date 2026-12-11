@@ -14,15 +14,17 @@ public record StaffProfileResponse(
         String email,
         StaffStatus status,
         Set<String> roles,
-        OffsetDateTime lastLoginAt
+        OffsetDateTime lastLoginAt,
+        String displayName
 ) {
     public static StaffProfileResponse from(StaffUser u) {
         return new StaffProfileResponse(
                 u.getId(),
-                u.getEmail(),
+                u.emailToShow(),   // joined with Google/Apple: that account's email
                 u.getStatus(),
                 u.getRoles().stream().map(Role::getName).collect(Collectors.toSet()),
-                u.getLastLoginAt()
+                u.getLastLoginAt(),
+                u.nameToShow()
         );
     }
 }

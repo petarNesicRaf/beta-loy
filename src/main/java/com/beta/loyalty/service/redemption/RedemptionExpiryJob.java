@@ -25,8 +25,9 @@ public class RedemptionExpiryJob {
         this.redemptionRequestRepository = redemptionRequestRepository;
     }
 
+    // No @Transactional here: the update runs in the repository method's own transaction, so a
+    // failure is caught and logged once below instead of resurfacing as UnexpectedRollbackException.
     @Scheduled(fixedDelayString = "${app.redemptions.expiry-sweep-ms:60000}")
-    @Transactional
     public void sweep() {
         try {
             int expired = redemptionRequestRepository.expireStalePending(OffsetDateTime.now());

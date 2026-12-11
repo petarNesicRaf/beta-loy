@@ -176,6 +176,13 @@
 			<version>2.3.2</version>
 		</dependency>
 
+		<!-- Push notifications (FCM: Android directly, iOS through APNs) -->
+		<dependency>
+			<groupId>com.google.firebase</groupId>
+			<artifactId>firebase-admin</artifactId>
+			<version>9.4.3</version>
+		</dependency>
+
 		<!-- Testing -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

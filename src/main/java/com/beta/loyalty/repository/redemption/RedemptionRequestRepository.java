@@ -50,7 +50,9 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
     where rr.venue.id = :venueId
       and rr.status = :status
       and rr.expiresAt > CURRENT_TIMESTAMP
+      and rr.code is null
     order by rr.requestedAt desc""")
+    // Old queue only: code requests are handled by the scanner and never listed here.
     Page<RedemptionRequest> findActivePendingByVenue(
             @Param("venueId") UUID venueId,
             @Param("status") RedemptionStatus status,
@@ -151,6 +153,8 @@ public interface RedemptionRequestRepository extends JpaRepository<RedemptionReq
     Optional<RedemptionRequest> findPendingByVenueAndCodeForUpdate(@Param("venueId") UUID venueId, @Param("code") String code);
 
     // Bulk-expire PENDING requests past their 5-minute window so they don't linger in the table.
+    // Own transaction, so RedemptionExpiryJob can catch a failure without a rollback-only outer tx.
+    @org.springframework.transaction.annotation.Transactional
     @org.springframework.data.jpa.repository.Modifying
     @Query("update RedemptionRequest rr set rr.status = com.beta.loyalty.domain.enums.RedemptionStatus.EXPIRED "
             + "where rr.status = com.beta.loyalty.domain.enums.RedemptionStatus.PENDING and rr.expiresAt < :now")

@@ -155,7 +155,7 @@ class AuthServiceLoginTest {
     void unifiedLogin_resolvesCustomer_whenNoStaffAccountExists() {
         Customer customer = customer("alice@example.com", "hashed");
         when(staffRepo.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.empty());
-        when(customerRepo.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(customer));
+        when(customerRepo.findAllByEmailIgnoreCase("alice@example.com")).thenReturn(java.util.List.of(customer));
         when(passwordEncoder.matches("secret", "hashed")).thenReturn(true);
 
         TokenResponse resp = authService.login(new LoginRequest("alice@example.com", "secret"));
@@ -227,7 +227,7 @@ class AuthServiceLoginTest {
                 .isInstanceOf(UnauthorizedException.class);
 
         // Never even looked at the customer table - a staff row for this email shadows it entirely.
-        verify(customerRepo, never()).findByEmailIgnoreCase(any());
+        verify(customerRepo, never()).findAllByEmailIgnoreCase(any());
     }
 
     @Test
@@ -259,9 +259,35 @@ class AuthServiceLoginTest {
         staff.setStatus(StaffStatus.DISABLED);
         when(staffRepo.findByEmailIgnoreCase("gone@venue.com")).thenReturn(Optional.of(staff));
 
+        // wrong password: same answer as for any wrong password, nothing about "disabled"
+        assertThatThrownBy(() -> authService.login(new LoginRequest("gone@venue.com", "wrong")))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid credentials");
+        // right password: now it may say why
+        when(passwordEncoder.matches("secret", "hashed")).thenReturn(true);
         assertThatThrownBy(() -> authService.login(new LoginRequest("gone@venue.com", "secret")))
-                .isInstanceOf(UnauthorizedException.class);
-        verify(passwordEncoder, never()).matches(any(), any());
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Staff user is disabled");
+    }
+
+    @Test
+    void staffLogin_unknownEmailLooksLikeAWrongPassword() {
+        when(staffRepo.findByEmailIgnoreCase("nobody@venue.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.staffLogin(new LoginRequest("nobody@venue.com", "x")))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid credentials");
+    }
+
+    @Test
+    void passwordLoginPicksThePasswordAccountWhenAGoogleAccountHasTheSameEmail() {
+        Customer google = customer("ana@x.rs", null);
+        Customer password = customer("ana@x.rs", "hashed");
+        when(staffRepo.findByEmailIgnoreCase("ana@x.rs")).thenReturn(Optional.empty());
+        when(customerRepo.findAllByEmailIgnoreCase("ana@x.rs")).thenReturn(java.util.List.of(google, password));
+        when(passwordEncoder.matches("secret", "hashed")).thenReturn(true);
+
+        assertThat(authService.login(new LoginRequest("ana@x.rs", "secret")).userId()).isEqualTo(password.getId());
     }
 
     // --- fixtures ---
@@ -316,7 +342,7 @@ class AuthServiceLoginTest {
                 .isInstanceOf(com.beta.loyalty.exception.TooManyRequestsException.class);
 
         verify(staffRepo, never()).findByEmailIgnoreCase(any());
-        verify(customerRepo, never()).findByEmailIgnoreCase(any());
+        verify(customerRepo, never()).findAllByEmailIgnoreCase(any());
         verify(loginAttemptService, never()).recordFailure(any());
     }
 
@@ -327,7 +353,7 @@ class AuthServiceLoginTest {
         customer.setStatus(CustomerStatus.ACTIVE);
         customer.setPasswordHash("hash");
         when(staffRepo.findByEmailIgnoreCase("c@example.com")).thenReturn(Optional.empty());
-        when(customerRepo.findByEmailIgnoreCase("c@example.com")).thenReturn(Optional.of(customer));
+        when(customerRepo.findAllByEmailIgnoreCase("c@example.com")).thenReturn(java.util.List.of(customer));
         when(passwordEncoder.matches("wrong", "hash")).thenReturn(false);
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("c@example.com", "wrong")))
@@ -340,7 +366,7 @@ class AuthServiceLoginTest {
     @Test
     void unknownAccountIsCountedToo() {
         when(staffRepo.findByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
-        when(customerRepo.findByEmailIgnoreCase("ghost@example.com")).thenReturn(Optional.empty());
+        when(customerRepo.findAllByEmailIgnoreCase("ghost@example.com")).thenReturn(java.util.List.of());
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("ghost@example.com", "whatever")))
                 .isInstanceOf(UnauthorizedException.class);
@@ -355,7 +381,7 @@ class AuthServiceLoginTest {
         customer.setStatus(CustomerStatus.ACTIVE);
         customer.setPasswordHash("hash");
         when(staffRepo.findByEmailIgnoreCase("ok@example.com")).thenReturn(Optional.empty());
-        when(customerRepo.findByEmailIgnoreCase("ok@example.com")).thenReturn(Optional.of(customer));
+        when(customerRepo.findAllByEmailIgnoreCase("ok@example.com")).thenReturn(java.util.List.of(customer));
         when(passwordEncoder.matches("right", "hash")).thenReturn(true);
 
         authService.login(new LoginRequest("ok@example.com", "right"));
@@ -377,7 +403,7 @@ class AuthServiceLoginTest {
                 .isInstanceOf(ForbiddenException.class);
         assertThatThrownBy(() -> prodAuth.customerLogin(new LoginRequest("cust@example.com", "Password123!")))
                 .isInstanceOf(ForbiddenException.class);
-        verify(customerRepo, never()).findByEmailIgnoreCase(any());
+        verify(customerRepo, never()).findAllByEmailIgnoreCase(any());
         verify(customerRepo, never()).save(any());
 
         // Staff are unaffected: the unified login still resolves them.

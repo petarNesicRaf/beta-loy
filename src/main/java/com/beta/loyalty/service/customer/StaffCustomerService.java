@@ -26,6 +26,7 @@ public class StaffCustomerService {
     private final PointsAccountRepository pointsAccountRepository;
     private final RedemptionRequestRepository redemptionRequestRepository;
     private final VenueStaffAssignmentRepository assignmentRepository;
+    private final com.beta.loyalty.repository.venue.VenueRepository venueRepository;
 
     private static final int MAX_PAGE_SIZE = 50;
 
@@ -78,8 +79,15 @@ public class StaffCustomerService {
         );
     }
 
+    // Staff: assigned to the venue. Owner: any venue of their own tenant (owners are tenant-wide
+    // and usually assigned to none or only their first venue).
     private void requireAssignment(UUID staffUserId, UUID venueId) {
-        if (!assignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (assignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) return;
+        var principal = com.beta.loyalty.security.CurrentUser.principal().orElse(null);
+        boolean ownerOfVenue = principal != null && principal.tenantId() != null
+                && com.beta.loyalty.security.CurrentUser.hasRole("OWNER")
+                && venueRepository.findByIdAndTenantId(venueId, principal.tenantId()).isPresent();
+        if (!ownerOfVenue) {
             throw new ForbiddenException("Staff not assigned to this venue");
         }
     }

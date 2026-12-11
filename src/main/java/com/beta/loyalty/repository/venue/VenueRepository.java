@@ -22,6 +22,10 @@ public interface VenueRepository extends JpaRepository<Venue, UUID> {
     boolean existsByIdAndStatus(UUID id, VenueStatus status);
     Optional<Venue> findByIdAndTenantId(UUID id, UUID tenantId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Venue v where v.id = :id")
+    Optional<Venue> findByIdForUpdate(@Param("id") UUID id);
+
     // Join code create/regenerate: one writer at a time, so two screens can't show different codes.
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select v from Venue v where v.id = :id and v.tenant.id = :tenantId")

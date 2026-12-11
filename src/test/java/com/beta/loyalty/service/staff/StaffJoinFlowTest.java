@@ -64,6 +64,7 @@ class StaffJoinFlowTest {
     private StaffJoinService service;
     private RefreshTokenService refreshTokens;
     private final List<UUID> locksTaken = new ArrayList<>();
+    private final List<Object> published = new ArrayList<>();
     private VenueJoinCodeService codes;
 
     @BeforeEach
@@ -105,6 +106,8 @@ class StaffJoinFlowTest {
         when(reqRepo.countByVenue_IdAndStatus(any(), any())).thenAnswer(inv -> requests.stream()
                 .filter(r -> r.getVenue().getId().equals(inv.getArgument(0)) && r.getStatus() == inv.getArgument(1))
                 .count());
+        when(reqRepo.findCustomerIdById(any())).thenAnswer(inv -> requests.stream()
+                .filter(r -> r.getId().equals(inv.getArgument(0))).findFirst().map(r -> r.getCustomer().getId()));
         when(reqRepo.findByIdForUpdate(any())).thenAnswer(inv ->
                 requests.stream().filter(r -> r.getId().equals(inv.getArgument(0))).findFirst());
         when(reqRepo.findByVenue_Tenant_Id(any(), any())).thenAnswer(inv -> page(requests.stream()
@@ -167,7 +170,7 @@ class StaffJoinFlowTest {
 
         refreshTokens = mock(RefreshTokenService.class);
         service = new StaffJoinService(reqRepo, venueRepo, customerRepo, staffRepo, assignRepo, roleRepo, counter,
-                refreshTokens);
+                refreshTokens, published::add);
         codes = new VenueJoinCodeService(venueRepo);
     }
 
@@ -386,6 +389,27 @@ class StaffJoinFlowTest {
         void otherBusinessCannotReadTheCode() {
             assertThatThrownBy(() -> codes.get(otherTenant.getId(), dorcol.getId()))
                     .isInstanceOf(NotFoundException.class);
+        }
+    }
+
+    @Nested
+    class Notifications {
+
+        @Test
+        void ownersAreToldAboutANewRequestAndThePersonAboutTheDecision() {
+            UUID marko = person("Marko");
+            StaffJoinRequestResponse r = service.request(marko, "DOCKER-AAA222");
+            service.request(marko, "DOCKER-AAA222"); // same request again: no second push
+            service.approve(ownerId, tenant.getId(), r.id());
+
+            assertThat(published).hasSize(2);
+            var asked = (com.beta.loyalty.notification.PushEvents.StaffJoinRequested) published.get(0);
+            assertThat(asked.tenantId()).isEqualTo(tenant.getId());
+            assertThat(asked.personName()).isEqualTo("Marko");
+            var decided = (com.beta.loyalty.notification.PushEvents.StaffJoinDecided) published.get(1);
+            assertThat(decided.customerId()).isEqualTo(marko);
+            assertThat(decided.approved()).isTrue();
+            assertThat(decided.staffUserId()).isEqualTo(staff.get(0).getId());
         }
     }
 

@@ -40,6 +40,7 @@ public class CustomerRedemptionCodeService {
     private final CustomerRepository customerRepository;
     private final PointsAccountRepository pointsAccountRepository;
     private final RedemptionCodeGenerator codeGenerator;
+    private final com.beta.loyalty.repository.venue.VenueRepository venueRepository;
 
     @Transactional
     public RedemptionCodeResponse create(UUID customerId, UUID venueId, UUID rewardId) {
@@ -76,9 +77,9 @@ public class CustomerRedemptionCodeService {
                 }
                 throw new ConflictException(RedemptionCodeMessages.alreadyHasActiveCode(current.getReward().getName()));
             }
-            if (status == RedemptionStatus.EXPIRED && current.getStatus() == RedemptionStatus.PENDING) {
-                current.setStatus(RedemptionStatus.EXPIRED); // persist what everyone already sees
-            }
+            // An expired-but-still-PENDING row is left to RedemptionExpiryJob: writing it here would
+            // lock request after account, the opposite order of staff confirm (request, then account),
+            // and the two could deadlock right at the expiry moment.
         }
 
         RedemptionRequest rr = new RedemptionRequest();
@@ -90,6 +91,10 @@ public class CustomerRedemptionCodeService {
         rr.setStatus(RedemptionStatus.PENDING);
         rr.setRequestedAt(now);
         rr.setExpiresAt(now.plusMinutes(CODE_VALID_MINUTES));
+        // One code creation per venue at a time: two customers can't both pick the same free code
+        // between the check and the insert. Lock order: points account, then venue (nothing takes
+        // them the other way round).
+        venueRepository.findByIdForUpdate(venueId);
         rr.setCode(uniqueCode(venueId));
 
         redemptionRequestRepository.save(rr);

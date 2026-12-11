@@ -15,6 +15,12 @@ Feature: Receipt Claiming and Points Award
     When the customer claims a receipt with PIB "123456789" amount 1500.00 currency "RSD"
     Then the claim is finalized with 0 points earned
 
+  Scenario: A receipt whose split is waiting for friends can't be claimed again individually
+    Given a venue with PIB "123456789"
+    And an existing split claim waiting for friends in the repository
+    When the customer claims a receipt with PIB "123456789" amount 3000.00 currency "RSD"
+    Then the claim is refused as already claimed and no points are awarded
+
   Scenario: Receipt claim fails when PIB does not match venue
     Given a venue with PIB "123456789"
     When the customer claims a receipt with PIB "999999999" amount 1000.00 currency "RSD"

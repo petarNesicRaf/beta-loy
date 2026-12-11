@@ -13,7 +13,7 @@ Feature: Points Service
   Scenario: Debit fails when points are insufficient
     Given a customer has 10 points at a venue
     When 50 points are debited for a redemption
-    Then an IllegalStateException is thrown with message "Insufficient points"
+    Then a ConflictException is thrown with message "Insufficient points"
 
   Scenario: Earning points is idempotent for the same source
     Given a customer has 0 points at a venue

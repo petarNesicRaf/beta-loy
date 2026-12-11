@@ -122,7 +122,9 @@ public class StaffRedemptionCodeService {
     private void requireUsable(UUID staffUserId, UUID venueId, RedemptionRequest rr, OffsetDateTime now) {
         RedemptionStatus status = rr.effectiveStatus(now);
         if (status == RedemptionStatus.PENDING) return;
-        guard.recordMiss(staffUserId, venueId); // old/used codes are what random guesses hit
+        // Not a miss: a real code that is expired/used/rejected (a re-scan right after confirming,
+        // preview + confirm of a stale code) must not count toward blocking the venue's scanner.
+        // Only codes that don't exist here (unknownCode) count.
         throw new ConflictException(RedemptionCodeMessages.notUsableForStaff(status));
     }
 

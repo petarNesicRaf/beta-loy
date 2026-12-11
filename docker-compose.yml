@@ -38,6 +38,10 @@ services:
         required: false
     ports:
       - "8080:8080"
+    # Local secret files (gitignored), read-only in the container. The Firebase key goes here:
+    # ./secrets/firebase-staging.json -> FIREBASE_CREDENTIALS_PATH=/app/secrets/firebase-staging.json
+    volumes:
+      - ./secrets:/app/secrets:ro
     environment:
       # db = the container DB service on the compose network.
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/db_loyalty
@@ -58,4 +62,4 @@ services:
         condition: service_healthy
 
 volumes:
-  postgres_data:claude
+  postgres_data:

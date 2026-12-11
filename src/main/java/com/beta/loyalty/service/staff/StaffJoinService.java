@@ -76,6 +76,7 @@ public class StaffJoinService {
     private final RoleRepository roleRepository;
     private final RedisCounter counter;
     private final RefreshTokenService refreshTokenService;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     // ------------------------------------------------------------------ the person (customer token)
 
@@ -118,6 +119,8 @@ public class StaffJoinService {
         r.setRequestedAt(OffsetDateTime.now());
         requestRepository.save(r);
         bump(newRequestsKey(customerId), NEW_REQUESTS_WINDOW_SECONDS);
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.StaffJoinRequested(venue.getTenant().getId(), r.getId(), venue.getId(),
+                venue.getName(), person.getDisplayName() != null ? person.getDisplayName() : person.getUsername()));
         return StaffJoinRequestResponse.from(r);
     }
 
@@ -164,8 +167,14 @@ public class StaffJoinService {
      */
     @Transactional
     public StaffJoinRequestResponse approve(UUID ownerStaffId, UUID tenantId, UUID requestId) {
+        // Lock order everywhere: person first, then request rows. (Locking the request first and
+        // then the person could deadlock with a concurrent approve of the same person's other
+        // request, which this method also updates below.) The person id is read without loading
+        // the request, so the locked read below is the first, fresh load of it.
+        UUID personId = requestRepository.findCustomerIdById(requestId)
+                .orElseThrow(() -> new NotFoundException(StaffJoinMessages.REQUEST_NOT_FOUND));
+        Customer person = lockPerson(personId);
         StaffJoinRequest r = lockForTenant(tenantId, requestId);
-        Customer person = lockPerson(r.getCustomer().getId());
         requirePending(r);
 
         Venue venue = r.getVenue();
@@ -205,6 +214,8 @@ public class StaffJoinService {
         }
         log.info("Staff join request approved requestId={} venueId={} staffUserId={} by={}",
                 r.getId(), venue.getId(), staff.getId(), ownerStaffId);
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.StaffJoinDecided(person.getId(), r.getId(), venue.getId(), venue.getName(),
+                staff.getId(), true));
         return StaffJoinRequestResponse.from(r);
     }
 
@@ -215,6 +226,8 @@ public class StaffJoinService {
         r.setStatus(StaffJoinRequestStatus.REJECTED);
         r.setDecidedBy(staffUserRepository.getReferenceById(ownerStaffId));
         r.setDecidedAt(OffsetDateTime.now());
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.StaffJoinDecided(r.getCustomer().getId(), r.getId(), r.getVenue().getId(),
+                r.getVenue().getName(), null, false));
         return StaffJoinRequestResponse.from(r);
     }
 
@@ -226,6 +239,7 @@ public class StaffJoinService {
      */
     @Transactional
     public void endAllForPerson(UUID customerId) {
+        customerRepository.findByIdForUpdate(customerId); // same lock order as approve()
         for (StaffUser s : staffUserRepository.findAllByCustomer_Id(customerId)) {
             s.setStatus(StaffStatus.DISABLED);
             s.setDisplayName(null);

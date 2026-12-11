@@ -93,7 +93,7 @@ public class AuthSteps {
         customer.setStatus(CustomerStatus.ACTIVE);
         customer.setPasswordHash("hashed-secret");
 
-        when(customerRepo.findByEmailIgnoreCase(email)).thenReturn(Optional.of(customer));
+        when(customerRepo.findAllByEmailIgnoreCase(email)).thenReturn(java.util.List.of(customer));
         when(passwordEncoder.matches(any(String.class), any(String.class))).thenReturn(false);
         when(passwordEncoder.matches(eq("secret"), eq("hashed-secret"))).thenReturn(true);
     }
@@ -105,7 +105,7 @@ public class AuthSteps {
         customer.setStatus(CustomerStatus.DISABLED);
         customer.setPasswordHash("hashed-secret");
 
-        when(customerRepo.findByEmailIgnoreCase(email)).thenReturn(Optional.of(customer));
+        when(customerRepo.findAllByEmailIgnoreCase(email)).thenReturn(java.util.List.of(customer));
     }
 
     @When("the customer logs in with email {string} and password {string}")

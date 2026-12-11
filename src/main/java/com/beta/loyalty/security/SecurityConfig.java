@@ -93,6 +93,15 @@ public class SecurityConfig {
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // A request with a bad/expired Bearer token → 401 (the app refreshes or logs in
+                // again); with no token at all → 403 as before.
+                .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, authException) -> {
+                    int status = Boolean.TRUE.equals(request.getAttribute(
+                            com.beta.loyalty.security.jwt.JwtAuthFilter.INVALID_TOKEN_ATTRIBUTE))
+                            ? jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED
+                            : jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN;
+                    response.sendError(status, status == 401 ? "Invalid or expired token" : "Access Denied");
+                }))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.FORWARD, DispatcherType.ERROR).permitAll()//za swagger
                         // Credential-verification endpoints only - /api/v1/auth/me is deliberately

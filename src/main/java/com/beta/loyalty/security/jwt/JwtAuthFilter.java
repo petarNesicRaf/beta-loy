@@ -68,13 +68,19 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             if (principal.tenantId() != null) {
                 MDC.put(RequestLoggingFilter.MDC_TENANT_ID, principal.tenantId().toString());
             }
-            filterChain.doFilter(request, response);
-
         } catch (Exception e) {
+            // Bad/expired token: continue unauthenticated instead of answering here. Public
+            // endpoints (/auth/refresh, /auth/login...) then still work even if the app sends its
+            // old token along; protected ones get 401 from SecurityConfig's entry point, which
+            // looks at this attribute. Errors further down the chain are no longer turned into 401.
             SecurityContextHolder.clearContext();
-            response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+            request.setAttribute(INVALID_TOKEN_ATTRIBUTE, Boolean.TRUE);
         }
+        filterChain.doFilter(request, response);
     }
+
+    /** Set on the request when a Bearer token was sent but could not be validated. */
+    public static final String INVALID_TOKEN_ATTRIBUTE = "loyalty.invalidBearerToken";
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

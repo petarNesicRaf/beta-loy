@@ -34,3 +34,5 @@ build/
 
 ### Secrets ###
 .env
+# Firebase service account keys etc. - mounted into the app container, never committed
+secrets/

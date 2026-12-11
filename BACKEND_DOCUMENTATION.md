@@ -1327,8 +1327,53 @@ The platform admin is only created if no staff user with that email exists yet �
 
 ## 10. Real-time / Push Features
 
-**NOT IMPLEMENTED.** `spring-boot-starter-websocket` is on the classpath but there are no handlers.
-No push notifications, no email. Clients must poll (redemption status, pending splits, staff queue).
+### Push notifications (FCM)
+
+Sent through Firebase Cloud Messaging: Android directly, iOS through APNs (the APNs `.p8` key is
+uploaded to the Firebase project, not to the backend). No websockets, no email.
+
+**Config** (`app.push.*`):
+| Property | Env | Default | |
+|---|---|---|---|
+| `enabled` | `PUSH_ENABLED` | `false` | off → every push is only logged (`[PUSH disabled] ...`) |
+| `credentials-path` | `FIREBASE_CREDENTIALS_PATH` | — | Firebase service account JSON; required when enabled (startup fails without it). One per environment, never in git. |
+| `android-channel-id` | `PUSH_ANDROID_CHANNEL` | `default` | must match the channel the Android app creates |
+| `stale-token-days` | | `60` | tokens not re-registered for this long are dropped daily (04:30) |
+| `max-devices-per-person` | | `10` | older devices beyond this are dropped |
+
+**Device endpoints** (any signed-in user):
+| Method | Path | Body | |
+|---|---|---|---|
+| POST | `/api/v1/devices` | `{ "token": "<FCM token>", "platform": "ANDROID" \| "IOS" }` | `204`. Call after every sign-in, on every app start and on FCM token refresh. |
+| POST | `/api/v1/devices/unregister` | `{ "token": "..." }` | `204`. Call on sign-out. Removes only your own token. |
+| POST | `/api/v1/devices/test` | — | `202`. Sends "Probno obaveštenje" to all your devices. |
+
+A token belongs to the **person**: a customer account, also when registered with a staff token by
+staff who joined with Google/Apple (same phone, one owner, both roles' pushes). Password-only
+staff/owner accounts own their tokens themselves. Registering a token someone else had moves it
+(shared phone). Deleting the account removes its tokens; deleted/disabled accounts and disabled staff
+profiles get nothing. Tokens FCM reports dead (`UNREGISTERED`) are deleted when a send fails.
+
+**When pushes are sent** (only after the transaction commits, on a separate thread; a failed push
+never fails the request):
+
+| `type` (data) | To | When | Extra data |
+|---|---|---|---|
+| `REDEMPTION_APPROVED` / `REDEMPTION_REJECTED` | customer | staff confirm/reject a code or decide in the queue (auto-reject on limit/stock too) | `redemptionId`, `venueId` |
+| `SPLIT_RECEIVED` | each friend in a split | split created | `allocationId`, `claimId` |
+| `FRIEND_REQUEST` | addressee | request sent (or re-sent after decline) | `friendshipId` |
+| `FRIEND_ACCEPTED` | requester | request accepted | `friendshipId` |
+| `STAFF_JOIN_APPROVED` / `STAFF_JOIN_REJECTED` | the person (customer side) | owner decides a join request | `requestId`, `venueId`, `staffUserId` (approved) |
+| `STAFF_JOIN_REQUEST` | every active owner of the business | new join request | `requestId`, `venueId`, `staffUserId` |
+| `TEST` | yourself | `/api/v1/devices/test` | — |
+
+Every message has a Serbian title/body (shown by the phone) and data with `type` and `role`
+(`CUSTOMER` or `STAFF`: which role of the person it is for; a STAFF push also has `staffUserId` -
+if the app is in the other role, `switch-role` to it before opening the screen).
+
+Polling stays where the screen is open and the answer must be instant (the QR screen while
+`PENDING`); push covers the app being closed. Delivery is not guaranteed - the app always reads
+the real state from the API.
 
 ---
 
@@ -1366,7 +1411,8 @@ No server-side QR image generation.
 | Split allocation expiry | NOT IMPLEMENTED | `AllocationStatus.EXPIRED` exists but is never set. |
 | Redemption expiry | DONE | Reported as `EXPIRED` everywhere once `expiresAt` passes; `RedemptionExpiryJob` persists it every 60 s. |
 | Database migrations | NOT IMPLEMENTED | Flyway enabled, zero migrations; `ddl-auto=update`. |
-| Push / email notifications | NOT IMPLEMENTED | |
+| Email notifications | NOT IMPLEMENTED | Push: see section 10 |
+| Marketing pushes (campaigns, win-back) | NOT IMPLEMENTED | needs an opt-in flag per customer before sending any |
 | Customer "member since" | NOT EXPOSED | `createdAt` exists on the entity but not in `CustomerMeResponse`. |
 | Customer tiers / levels, venue rating, opening hours, phone, website, description | NOT IMPLEMENTED | Only rewards have a `tier`. |
 | Referral program | NOT IMPLEMENTED | |

@@ -79,7 +79,7 @@ public class RedemptionSteps {
         requestService = new RedemptionRequestService(rewardRepository,
                 redemptionRequestRepository, customerRepository, pointsAccountRepository);
         decisionService = new RedemptionDecisionService(redemptionRequestRepository,
-                staffAssignmentRepository, rewardRepository, staffUserRepository, pointsService);
+                staffAssignmentRepository, rewardRepository, staffUserRepository, pointsService, event -> { });
         fulfillmentService = new RedemptionFulfillmentService(
                 redemptionRequestRepository, staffAssignmentRepository);
 
