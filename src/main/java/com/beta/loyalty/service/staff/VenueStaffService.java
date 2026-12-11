@@ -95,6 +95,7 @@ public class VenueStaffService {
     @Transactional
     public StaffMemberResponse updateStatus(UUID tenantId, UUID id, UpdateStaffStatusRequest req) {
         StaffUser staff = findForTenant(tenantId, id);
+        if (req.status() == StaffStatus.DISABLED) requireAnotherOwner(tenantId, staff);
         staff.setStatus(req.status());
         if (req.status() == StaffStatus.DISABLED) {
             refreshTokenService.revokeAll(staff.getId()); // log them out everywhere
@@ -110,6 +111,7 @@ public class VenueStaffService {
         if (!ASSIGNABLE_ROLES.containsAll(requested)) {
             throw new IllegalArgumentException("Roles must be one of " + ASSIGNABLE_ROLES);
         }
+        if (!requested.contains("OWNER")) requireAnotherOwner(tenantId, staff);
 
         Tenant tenant = tenantRepository.getReferenceById(tenantId);
         Set<Role> roles = new HashSet<>();
@@ -124,8 +126,27 @@ public class VenueStaffService {
     @Transactional
     public void deleteMember(UUID tenantId, UUID id) {
         StaffUser staff = findForTenant(tenantId, id);
+        requireAnotherOwner(tenantId, staff);
         staff.setStatus(StaffStatus.DISABLED);
         refreshTokenService.revokeAll(staff.getId()); // log them out everywhere
+    }
+
+    /**
+     * A business must always keep an active owner: otherwise nobody can manage staff, venues or
+     * rewards again (only a database edit would fix it). Called before disabling, removing or
+     * demoting someone; a no-op unless that person is currently an active owner. Locks the tenant
+     * so two owners can't demote each other at the same moment.
+     */
+    private void requireAnotherOwner(UUID tenantId, StaffUser staff) {
+        boolean isActiveOwner = staff.getStatus() == StaffStatus.ACTIVE
+                && staff.getRoles().stream().anyMatch(r -> "OWNER".equalsIgnoreCase(r.getName()));
+        if (!isActiveOwner) return;
+        tenantRepository.findByIdForUpdate(tenantId);
+        boolean otherOwner = staffUserRepository.findActiveOwnerIds(tenantId).stream()
+                .anyMatch(ownerId -> !ownerId.equals(staff.getId()));
+        if (!otherOwner) {
+            throw new ConflictException("The business must keep at least one active owner");
+        }
     }
 
     private List<UUID> venueIdsOf(StaffUser staff) {

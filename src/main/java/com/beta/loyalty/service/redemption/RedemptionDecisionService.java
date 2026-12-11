@@ -43,7 +43,7 @@ public class RedemptionDecisionService {
                 .orElseThrow(() -> new IllegalArgumentException("RedemptionRequest not found"));
 
         UUID venueId = rr.getVenue().getId();
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new com.beta.loyalty.exception.ForbiddenException("Staff not assigned to venue");
         }
 
@@ -117,6 +117,9 @@ public class RedemptionDecisionService {
 
         // daily limit (hard check at approval time)
         if (reward.getPerCustomerLimitPerDay() != null) {
+            // Serialize approvals for this customer at this venue: count-then-approve must not run
+            // twice in parallel, or both pass a 1-per-day limit.
+            pointsLedgerService.lockAccount(rr.getCustomer().getId(), rr.getVenue().getId());
             // "Today" is the venue's day (Belgrade by default), not the server's (UTC in Docker):
             // otherwise a 1/day reward could be taken at 00:30 and again at 01:30 local time.
             java.time.ZoneId zone = venueZone(rr.getVenue());

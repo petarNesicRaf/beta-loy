@@ -37,4 +37,20 @@ public interface ReceiptRepository extends JpaRepository<Receipt, UUID> {
 
     @Query("select r from Receipt r where r.id = :id and r.tenantId = :tenantId")
     Optional<Receipt> findByIdAndTenantId(@Param("id") UUID id, @Param("tenantId") UUID tenantId);
+
+    // Insert-if-absent for a concurrent first scan: the losing insert waits for the winner and
+    // then does nothing (instead of a unique violation that would poison the transaction), and
+    // the caller locks the row with findForUpdate / findByExternalReceiptIdForUpdate.
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(nativeQuery = true, value = """
+        INSERT INTO receipts (id, tenant_id, venue_id, pib, external_receipt_id, receipt_hash,
+                              issued_at, amount, currency, status, created_at, updated_at)
+        VALUES (gen_random_uuid(), :tenantId, :venueId, :pib, :ext, :hash,
+                :issuedAt, :amount, :currency, 'VALID', now(), now())
+        ON CONFLICT DO NOTHING
+    """)
+    int insertIfAbsent(@Param("tenantId") UUID tenantId, @Param("venueId") UUID venueId,
+                       @Param("pib") String pib, @Param("ext") String externalReceiptId,
+                       @Param("hash") String hash, @Param("issuedAt") java.time.OffsetDateTime issuedAt,
+                       @Param("amount") java.math.BigDecimal amount, @Param("currency") String currency);
 }

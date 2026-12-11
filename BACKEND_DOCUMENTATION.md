@@ -140,9 +140,9 @@ Send the access token as `Authorization: Bearer <accessToken>`.
 On top of the role check, staff/owner services verify:
 1. **Tenant isolation** — queries are scoped by `tenantId` from the JWT.
 2. **Venue assignment** — many operations (staff queue, customer lookup, receipt list/void, venue
-   edit/status/image, owner redemption history) also require an **active `VenueStaffAssignment`**
-   for the venue, **even for owners**. See [Known Gaps](#13-known-gaps--todos): a venue the owner
-   creates later is not auto-assigned to them.
+   edit/status/image, rewards, points rules, redemption history) require an **active
+   `VenueStaffAssignment`** for the venue. **Owners** don't need one: an `OWNER` may act at any venue
+   of their own business (including venues opened after onboarding).
 
 Failing either check returns `403` (or `404` when the resource is simply not in your tenant).
 
@@ -317,7 +317,8 @@ Base path: `/api/v1/customer`
 { "venueId": "uuid", "venueName": "Coffee Corner", "balance": 150 }
 ```
 
-`PUT /me/password`: `409` for Google-only accounts (no password), `401` wrong current password.
+`PUT /me/password`: `409` for Google-only accounts (no password), `400` wrong current password
+(not `401` — the app treats `401` as an expired session).
 
 > `CustomerMeResponse` has no `status` and no `createdAt` ("member since") field.
 
@@ -382,8 +383,12 @@ When disabled, a request without a SUF `qrRaw` gets `400 "Scan the QR code on th
 ```json
 { "receiptId": "uuid", "claimId": "uuid", "status": "FINALIZED", "pointsEarned": 15 }
 ```
-- **Already-claimed receipt:** returns `200` with `pointsEarned: 0` and the existing claim, not an
-  error (see [Known Gaps](#13-known-gaps--todos)).
+- **Already-claimed receipt:** your own finalized claim scanned again → `200` with `pointsEarned: 0`
+  (idempotent). Someone else's claim → `409 "Receipt already claimed"`.
+- **Small receipt worth 0 points:** recorded (`FINALIZED`, `pointsEarned: 0`), can't be claimed again.
+- **Venue's points rule limits:** if the venue's active rule has `claimWindowMinutes`, a receipt older
+  than that is `409`; `maxRecipientsPerReceipt` caps people per receipt in a split (you included) → `400`.
+  The active rule is the newest *dated* one (`activeFrom`), falling back to the open-ended rule.
 
 #### `GET /api/v1/customer/receipts` → paginated `CustomerReceiptClaimResponse`
 #### `GET /api/v1/customer/receipts/{claimId}` → `CustomerReceiptClaimResponse` (`404` if not yours)
@@ -650,7 +655,7 @@ Base path: `/api/staff/me` (`ROLE_STAFF`, owners included)
 | Method & path | Body | Response |
 |---|---|---|
 | `GET /` | — | `{ id, email, status, roles, lastLoginAt }` |
-| `PUT /password` | `{ currentPassword, newPassword }` (8–100) | `204`; `401` wrong current password |
+| `PUT /password` | `{ currentPassword, newPassword }` (8–100) | `204`; `400` wrong current password; `409` Google/Apple-linked profile (no password) |
 
 ---
 
@@ -785,6 +790,9 @@ Base path: `/api/venue/staff`
 | `PUT /{id}/roles` | `{ "roles": ["OWNER"] }` — only `OWNER`/`STAFF` | `StaffMemberResponse` |
 | `DELETE /{id}` | — | `204` |
 
+The business always keeps at least one active owner: disabling, deleting or removing `OWNER` from the
+last active owner → `409 "The business must keep at least one active owner"`.
+
 ```json
 { "id": "uuid", "email": "cashier@biz.com", "displayName": null, "googleOrAppleLinked": false,
   "status": "ACTIVE", "roles": ["STAFF"], "venueIds": ["uuid"], "lastLoginAt": null }
@@ -913,7 +921,10 @@ Base path: `/api/venue`
 ### 3.18 Owner — Receipts
 
 #### `PATCH /api/venue/receipts/{receiptId}/void` → `ReceiptResponse`
-Sets the receipt to `VOID`. `409` already void; `403` not assigned to the venue.
+Sets the receipt to `VOID` and **takes back the points it paid** (the individual claim, or every
+accepted split share); split shares still waiting can no longer be accepted. If a customer already
+spent the points, their balance goes to 0, never negative. The response adds
+`pointsReversed` and `pointsNotReversed` (already spent). `409` already void; `403` not assigned to the venue.
 > Voiding does **not** claw back points already awarded.
 
 ---
@@ -1361,7 +1372,7 @@ never fails the request):
 |---|---|---|---|
 | `REDEMPTION_APPROVED` / `REDEMPTION_REJECTED` | customer | staff confirm/reject a code or decide in the queue (auto-reject on limit/stock too) | `redemptionId`, `venueId` |
 | `SPLIT_RECEIVED` | each friend in a split | split created | `allocationId`, `claimId` |
-| `FRIEND_REQUEST` | addressee | request sent (or re-sent after decline) | `friendshipId` |
+| `FRIEND_REQUEST` | addressee | request sent (or re-sent after decline); at most one push per sender→addressee per 24h | `friendshipId` |
 | `FRIEND_ACCEPTED` | requester | request accepted | `friendshipId` |
 | `STAFF_JOIN_APPROVED` / `STAFF_JOIN_REJECTED` | the person (customer side) | owner decides a join request | `requestId`, `venueId`, `staffUserId` (approved) |
 | `STAFF_JOIN_REQUEST` | every active owner of the business | new join request | `requestId`, `venueId`, `staffUserId` |
@@ -1404,9 +1415,6 @@ No server-side QR image generation.
 
 | Area | Status | Notes |
 |------|--------|-------|
-| Re-claiming an already-claimed receipt | **BUG / TODO** | `POST /claim` returns `200` with `pointsEarned: 0` (and the original claim) instead of an error — also when a *different* customer scans it. Split endpoints correctly return `409`. |
-| Owner access to newly created venues | **GAP** | `POST /api/venue/venues` does not assign the owner to the new venue, but venue edit/status/image, receipt void and redemption history require an assignment. Owner must first assign themselves via `POST /{venueId}/assignments`. |
-| Voiding a receipt | **GAP** | Sets `VOID` but does not reverse the points already awarded. |
 | `claimWindowMinutes`, `maxRecipientsPerReceipt` | NOT ENFORCED | Stored on `PointsRule`, never checked. |
 | Split allocation expiry | NOT IMPLEMENTED | `AllocationStatus.EXPIRED` exists but is never set. |
 | Redemption expiry | DONE | Reported as `EXPIRED` everywhere once `expiresAt` passes; `RedemptionExpiryJob` persists it every 60 s. |

@@ -7,11 +7,12 @@ import java.time.OffsetDateTime;
 
 public record UpdateRewardRequest(
 
-        @NotBlank
-        @NotNull
+        // Partial update: every field is optional. A name, when sent, must not be blank.
+        @Pattern(regexp = "(?s).*\\S.*", message = "must not be blank")
         @Size(max = 160)
         String name,
 
+        @Size(max = 1000)
         String description,
 
         @Min(1)

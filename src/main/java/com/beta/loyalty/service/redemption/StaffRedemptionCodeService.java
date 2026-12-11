@@ -137,7 +137,7 @@ public class StaffRedemptionCodeService {
     }
 
     private void requireAssigned(UUID staffUserId, UUID venueId) {
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new ForbiddenException(RedemptionCodeMessages.STAFF_NOT_ASSIGNED);
         }
     }

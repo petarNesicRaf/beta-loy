@@ -24,7 +24,7 @@ public class StaffRedemptionService {
     public Page<RedemptionRequestDto> getPending(UUID staffUserId, UUID venueId, Pageable pageable) {
 
         if (!staffAssignmentRepository
-                .existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+                .isAssignedOrOwner(staffUserId, venueId)) {
             throw new com.beta.loyalty.exception.ForbiddenException("Staff not assigned to venue");
         }
 
@@ -42,7 +42,7 @@ public class StaffRedemptionService {
             OffsetDateTime to,
             Pageable pageable) {
 
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new ForbiddenException("Staff not assigned to venue");
         }
 
@@ -53,7 +53,7 @@ public class StaffRedemptionService {
 
     public RedemptionRequestDto getOne(UUID staffUserId, UUID tenantId, UUID venueId, UUID redemptionId) {
 
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new ForbiddenException("Staff not assigned to venue");
         }
 

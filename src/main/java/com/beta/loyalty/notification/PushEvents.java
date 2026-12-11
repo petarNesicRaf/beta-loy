@@ -17,7 +17,7 @@ public final class PushEvents {
     public record SplitReceived(UUID recipientId, UUID allocationId, UUID claimId, String fromName,
                                 String venueName, long points) {}
 
-    public record FriendRequestReceived(UUID recipientId, UUID friendshipId, String fromName) {}
+    public record FriendRequestReceived(UUID recipientId, UUID senderId, UUID friendshipId, String fromName) {}
 
     public record FriendRequestAccepted(UUID recipientId, UUID friendshipId, String byName) {}
 

@@ -59,7 +59,7 @@ public class FriendshipService {
             existing.setRequestedBy(meEntity);
             existing.setRespondedAt(null);
             CustomerFriendship reopened = friendshipRepository.save(existing);
-            events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, reopened.getId(), nameOf(meEntity)));
+            events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, me, reopened.getId(), nameOf(meEntity)));
             return toDto(me, reopened);
         }
 
@@ -71,7 +71,7 @@ public class FriendshipService {
         f.setRespondedAt(null);
 
         CustomerFriendship saved = friendshipRepository.save(f);
-        events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, saved.getId(), nameOf(meEntity)));
+        events.publishEvent(new com.beta.loyalty.notification.PushEvents.FriendRequestReceived(targetCustomerId, me, saved.getId(), nameOf(meEntity)));
         return toDto(me, saved);
     }
 

@@ -76,6 +76,13 @@ public class ReceiptClaimSteps {
                 new ReceiptDataResolver(mock(SufFiscalReceiptClient.class), new ReceiptProperties(true, 72), Clock.systemUTC()),
                 event -> { });
 
+        // The service creates a claim with saveAndFlush and uses what it returns (like JPA: an id).
+        when(claimRepository.saveAndFlush(any())).thenAnswer(inv -> {
+            ReceiptClaim c = inv.getArgument(0);
+            if (c.getId() == null) c.setId(UUID.randomUUID());
+            return c;
+        });
+
         customerId = null;
         claimResponse = null;
     }

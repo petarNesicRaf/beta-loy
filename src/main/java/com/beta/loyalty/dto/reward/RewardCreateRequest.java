@@ -12,6 +12,7 @@ public record RewardCreateRequest(
         @Size(max = 160)
         String name,
 
+        @jakarta.validation.constraints.Size(max = 1000)
         String description,
 
         @NotNull

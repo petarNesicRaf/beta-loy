@@ -7,7 +7,7 @@ import java.util.UUID;
 
 public record CreateRedemptionRequestDto(
         @NotNull UUID rewardId,
-        String idempotencyKey,
+        @Size(max = 80) String idempotencyKey,
         @Size(max = 500) String customerNote
 ) {
 }

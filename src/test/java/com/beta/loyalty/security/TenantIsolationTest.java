@@ -43,7 +43,12 @@ class TenantIsolationTest {
         // venue/tenant) from reading another venue's receipts.
         ReceiptRepository receiptRepository = mock(ReceiptRepository.class);
         VenueStaffAssignmentRepository assignmentRepository = mock(VenueStaffAssignmentRepository.class);
-        StaffReceiptService service = new StaffReceiptService(receiptRepository, assignmentRepository);
+        when(assignmentRepository.isAssignedOrOwner(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenCallRealMethod();
+        StaffReceiptService service = new StaffReceiptService(receiptRepository, assignmentRepository,
+                mock(com.beta.loyalty.repository.receipt.ReceiptClaimRepository.class),
+                mock(com.beta.loyalty.repository.points.PointsLedgerEntryRepository.class),
+                mock(com.beta.loyalty.service.points.PointsService.class));
 
         UUID staffUserId = UUID.randomUUID();
         UUID tenantId = UUID.randomUUID();

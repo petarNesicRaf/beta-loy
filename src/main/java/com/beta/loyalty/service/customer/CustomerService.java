@@ -87,7 +87,8 @@ public class CustomerService {
             throw new ConflictException("Account uses social login — password change not supported");
         }
         if (!passwordEncoder.matches(req.currentPassword(), c.getPasswordHash())) {
-            throw new UnauthorizedException("Current password is incorrect");
+            // 400, not 401: the apps read a 401 as "session expired" and log the user out.
+            throw new IllegalArgumentException("Current password is incorrect");
         }
         c.setPasswordHash(passwordEncoder.encode(req.newPassword()));
         customerRepository.save(c);

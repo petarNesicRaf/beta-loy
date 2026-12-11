@@ -50,7 +50,7 @@ public class CustomerAnalyticsService {
     @Value("${app.analytics.zone:Europe/Belgrade}")
     private String zoneId;
 
-    @Cacheable(value = "analytics-customers", key = "#venueId + ':' + #from + ':' + #to")
+    @Cacheable(value = "analytics-customers", key = "#tenantId + ':' + #venueId + ':' + #from + ':' + #to")
     @Transactional(readOnly = true)
     public CustomerAnalyticsResponse getCustomers(UUID tenantId, UUID venueId, LocalDate from, LocalDate to) {
         requireOwnedVenue(tenantId, venueId);
@@ -82,7 +82,7 @@ public class CustomerAnalyticsService {
         return new CustomerAnalyticsResponse(venueId, from, to, newCustomers, returningCustomers, buckets);
     }
 
-    @Cacheable(value = "analytics-retention", key = "#venueId + ':' + #months")
+    @Cacheable(value = "analytics-retention", key = "#tenantId + ':' + #venueId + ':' + #months")
     @Transactional(readOnly = true)
     public RetentionResponse getRetention(UUID tenantId, UUID venueId, int months) {
         requireOwnedVenue(tenantId, venueId);
@@ -126,7 +126,7 @@ public class CustomerAnalyticsService {
         return new RetentionResponse(venueId, months, cohortRows);
     }
 
-    @Cacheable(value = "analytics-lapsed", key = "#venueId + ':' + #days")
+    @Cacheable(value = "analytics-lapsed", key = "#tenantId + ':' + #venueId + ':' + #days")
     @Transactional(readOnly = true)
     public LapsedCustomersResponse getLapsed(UUID tenantId, UUID venueId, int days) {
         requireOwnedVenue(tenantId, venueId);
@@ -158,7 +158,7 @@ public class CustomerAnalyticsService {
         return new LapsedCustomersResponse(venueId, days, customers.size(), customers);
     }
 
-    @Cacheable(value = "analytics-rewards", key = "#venueId + ':' + #from + ':' + #to")
+    @Cacheable(value = "analytics-rewards", key = "#tenantId + ':' + #venueId + ':' + #from + ':' + #to")
     @Transactional(readOnly = true)
     public RewardsAnalyticsResponse getRewardsAnalytics(UUID tenantId, UUID venueId, LocalDate from, LocalDate to) {
         requireOwnedVenue(tenantId, venueId);

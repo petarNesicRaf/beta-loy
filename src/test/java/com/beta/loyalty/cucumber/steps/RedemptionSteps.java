@@ -209,6 +209,8 @@ public class RedemptionSteps {
 
     @Given("the staff member is assigned to the venue")
     public void theStaffMemberIsAssignedToTheVenue() {
+        when(staffAssignmentRepository.isAssignedOrOwner(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenCallRealMethod();
         when(staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffId, venueId))
                 .thenReturn(true);
         when(staffUserRepository.getReferenceById(staffId)).thenReturn(mock(StaffUser.class));

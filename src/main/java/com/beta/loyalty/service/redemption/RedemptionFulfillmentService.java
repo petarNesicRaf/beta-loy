@@ -24,7 +24,7 @@ public class RedemptionFulfillmentService {
         RedemptionRequest rr = redemptionRequestRepository.findByIdForUpdate(redemptionRequestId)
                 .orElseThrow(() -> new IllegalArgumentException("RedemptionRequest not found"));
 
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, rr.getVenue().getId())) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, rr.getVenue().getId())) {
             throw new com.beta.loyalty.exception.ForbiddenException("Staff not assigned to venue");
         }
 

@@ -152,7 +152,7 @@ public class RewardService {
     }
 
     private void requireVenueAssignment(UUID staffUserId, UUID venueId) {
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new ForbiddenException("Staff not assigned to this venue");
         }
     }

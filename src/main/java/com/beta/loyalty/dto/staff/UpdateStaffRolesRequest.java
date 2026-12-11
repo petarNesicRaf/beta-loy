@@ -6,6 +6,6 @@ import jakarta.validation.constraints.NotNull;
 import java.util.Set;
 
 public record UpdateStaffRolesRequest(
-        @NotNull @NotEmpty Set<String> roles
+        @NotNull @NotEmpty Set<@jakarta.validation.constraints.NotBlank String> roles
 ) {
 }

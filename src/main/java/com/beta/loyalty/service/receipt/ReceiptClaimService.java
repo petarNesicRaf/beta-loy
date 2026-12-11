@@ -77,6 +77,7 @@ public class ReceiptClaimService {
         // venueId is optional: without it, the venue is found by the receipt's PIB (see resolveVenue)
         Customer customerRef = customerAuthRepository.getReferenceById(customerId);
         Venue venueRef = resolveVenue(req.venueId(), data.pib());
+        enforceRule(venueRef.getId(), data.issuedAt(), 1);
 
         // 1) compute receipt hash
         String receiptHash = receiptHash(venueRef, data);
@@ -92,6 +93,10 @@ public class ReceiptClaimService {
         // (Ledger idempotency also protects, but returning early is cleaner.)
         // todo bolje da vrati neuspesna transakcija nego 0 poena,uspesna
         if (claim.getFinalizedAt() != null) {
+            // Our own earlier claim: idempotent repeat (0 new points). Someone else's: refused.
+            boolean mine = claim.getInitiatorCustomer() == null
+                    || customerId.equals(claim.getInitiatorCustomer().getId());
+            if (!mine) throw new ConflictException("Receipt already claimed");
             return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), 0L);
         }
         // A not-finalized claim is only ours to finish if this call just created it. One that
@@ -109,14 +114,17 @@ public class ReceiptClaimService {
         claim.setFinalizedAt(java.time.OffsetDateTime.now());
         claimRepository.save(claim);
 
-        // 5) award points (ledger idempotent by (sourceType, sourceId, customerId))
-        pointsService.earn(
-                customerId,
-                venueRef.getId(),
-                points,
-                LedgerSourceType.RECEIPT_CLAIM,
-                claim.getId()
-        );
+        // 5) award points (ledger idempotent by (sourceType, sourceId, customerId)). A small receipt
+        // can be worth 0 points: it is still recorded (and can't be claimed again), nothing to earn.
+        if (points > 0) {
+            pointsService.earn(
+                    customerId,
+                    venueRef.getId(),
+                    points,
+                    LedgerSourceType.RECEIPT_CLAIM,
+                    claim.getId()
+            );
+        }
 
         return new ReceiptClaimResponse(receipt.getId(), claim.getId(), claim.getStatus().name(), points);
     }
@@ -143,27 +151,13 @@ public class ReceiptClaimService {
                 : receiptRepository.findForUpdate(venueRef.getId(), receiptHash);
         if (existing.isPresent()) return existing.get();
 
-        try {
-            Receipt created = new Receipt();
-            created.setVenue(venueRef);
-            created.setPib(venueRef.getPib());
-            created.setTenantId(venueRef.getTenant().getId()); // adapt if your TenantOwnedEntity uses tenantId setter
-            created.setReceiptHash(receiptHash);
-            created.setExternalReceiptId(externalReceiptId);
-            created.setIssuedAt(issuedAt);
-            created.setAmount(amount);
-            created.setCurrency(currency);
-            created.setStatus(ReceiptStatus.VALID);
-
-            receiptRepository.saveAndFlush(created);
-
-            return reloadReceipt(hasInvoiceNo, externalReceiptId, venueRef.getId(), receiptHash)
-                    .orElseThrow(() -> new IllegalStateException("Receipt created but not found"));
-        } catch (DataIntegrityViolationException e) {
-            // Someone else (or another venue of the same chain) inserted it concurrently
-            return reloadReceipt(hasInvoiceNo, externalReceiptId, venueRef.getId(), receiptHash)
-                    .orElseThrow(() -> new IllegalStateException("Receipt exists but not found"));
-        }
+        // Not saveAndFlush + catch: a unique violation marks the transaction rollback-only, so a
+        // concurrent first scan ended in a 500. Insert-if-absent never fails on a duplicate; the
+        // loser just finds (and locks) the winner's row.
+        receiptRepository.insertIfAbsent(venueRef.getTenant().getId(), venueRef.getId(), venueRef.getPib(),
+                externalReceiptId, receiptHash, issuedAt, amount, currency);
+        return reloadReceipt(hasInvoiceNo, externalReceiptId, venueRef.getId(), receiptHash)
+                .orElseThrow(() -> new ConflictException("Receipt already claimed"));
     }
 
     private Optional<Receipt> reloadReceipt(boolean hasInvoiceNo, String externalReceiptId, UUID venueId, String hash) {
@@ -175,31 +169,42 @@ public class ReceiptClaimService {
     private record ClaimLookup(ReceiptClaim claim, boolean createdNow) {}
 
     private ClaimLookup lockOrCreateClaim(Customer customerRef, Venue venueRef, Receipt receipt) {
-        // We don't have a "FOR UPDATE" query for claim by receipt; unique(receipt_id) handles concurrency.
-        // (The receipt row itself is locked by the caller, so claims of one receipt are serialized.)
+        // The receipt row is locked by the caller, so claims of one receipt are serialized: the
+        // check-then-insert below can't race (no catch-and-retry, which would poison the transaction).
         var existing = claimRepository.findByReceipt_Id(receipt.getId());
         if (existing.isPresent()) return new ClaimLookup(existing.get(), false);
 
-        try {
-            ReceiptClaim created = new ReceiptClaim();
-            created.setTenantId(venueRef.getTenant().getId()); // adapt to your TenantOwnedEntity
-            created.setVenue(venueRef);
-            created.setReceipt(receipt);
-            created.setInitiatorCustomer(customerRef);
-            created.setStatus(ReceiptClaimStatus.FINALIZED); // will be overwritten anyway; safe default
-
-            claimRepository.saveAndFlush(created);
-
-            return new ClaimLookup(claimRepository.findByReceipt_Id(receipt.getId())
-                    .orElseThrow(() -> new IllegalStateException("Claim created but not found")), true);
-        } catch (DataIntegrityViolationException e) {
-            return new ClaimLookup(claimRepository.findByReceipt_Id(receipt.getId())
-                    .orElseThrow(() -> new IllegalStateException("Claim exists but not found")), false);
-        }
+        ReceiptClaim created = new ReceiptClaim();
+        created.setTenantId(venueRef.getTenant().getId());
+        created.setVenue(venueRef);
+        created.setReceipt(receipt);
+        created.setInitiatorCustomer(customerRef);
+        created.setStatus(ReceiptClaimStatus.FINALIZED); // will be overwritten anyway; safe default
+        return new ClaimLookup(claimRepository.saveAndFlush(created), true);
     }
 
 
 
+
+    /**
+     * The venue's own limits from its active points rule (on top of the platform-wide receipt age
+     * limit): a receipt must be claimed within claimWindowMinutes of being issued, and one receipt
+     * can be shared by at most maxRecipientsPerReceipt people (initiator included). No rule: no
+     * extra limits.
+     */
+    private void enforceRule(UUID venueId, OffsetDateTime issuedAt, int recipients) {
+        PointsRule rule = pointsRuleRepository.findActiveByVenueId(venueId, OffsetDateTime.now()).orElse(null);
+        if (rule == null) return;
+        if (issuedAt != null && rule.getClaimWindowMinutes() > 0
+                && issuedAt.isBefore(OffsetDateTime.now().minusMinutes(rule.getClaimWindowMinutes()))) {
+            throw new ConflictException("This venue accepts receipts only within "
+                    + rule.getClaimWindowMinutes() + " minutes of purchase");
+        }
+        if (rule.getMaxRecipientsPerReceipt() > 0 && recipients > rule.getMaxRecipientsPerReceipt()) {
+            throw new IllegalArgumentException("This venue allows at most "
+                    + rule.getMaxRecipientsPerReceipt() + " people per receipt (you included)");
+        }
+    }
 
     private long calculatePoints(BigDecimal amount, UUID venueId) {
         Optional<PointsRule> activeRule = pointsRuleRepository.findActiveByVenueId(venueId, OffsetDateTime.now());
@@ -297,6 +302,7 @@ public class ReceiptClaimService {
 
         Customer initiatorRef = customerAuthRepository.getReferenceById(initiatorId);
         Venue venueRef = resolveVenue(req.venueId(), data.pib());
+        enforceRule(venueRef.getId(), data.issuedAt(), participants.size() + 1); // + initiator
 
         String receiptHash = receiptHash(venueRef, data);
 
@@ -399,6 +405,10 @@ public class ReceiptClaimService {
     public ReceiptClaimAllocationResponse respondToAllocation(UUID allocationId, boolean accept) {
         UUID me = CurrentUser.requirePrincipal().userId();
 
+        // Lock the claim first (same as the expiry sweep and voiding), then read the share fresh.
+        UUID claimId = allocationRepository.findClaimIdById(allocationId)
+                .orElseThrow(() -> new NotFoundException("Split allocation not found"));
+        claimRepository.findByIdForUpdate(claimId);
         ReceiptClaimAllocation allocation = allocationRepository.findById(allocationId)
                 .orElseThrow(() -> new NotFoundException("Split allocation not found"));
 
@@ -410,6 +420,9 @@ public class ReceiptClaimService {
         }
 
         ReceiptClaim claim = allocation.getReceiptClaim();
+        if (claim.getReceipt().getStatus() == com.beta.loyalty.domain.enums.ReceiptStatus.VOID) {
+            throw new ConflictException("This receipt was voided");
+        }
 
         allocation.setStatus(accept ? AllocationStatus.ACCEPTED : AllocationStatus.DECLINED);
         allocation.setRespondedAt(OffsetDateTime.now());
@@ -464,11 +477,14 @@ public class ReceiptClaimService {
     @Transactional
     public int expireStaleSplitClaims(int ttlHours) {
         OffsetDateTime cutoff = OffsetDateTime.now().minusHours(ttlHours);
-        List<ReceiptClaim> stale = claimRepository.findByStatusAndCreatedAtBefore(
+        List<UUID> staleIds = claimRepository.findIdsByStatusAndCreatedAtBefore(
                 ReceiptClaimStatus.PENDING_SPLIT_ACCEPTANCE, cutoff);
 
         int expired = 0;
-        for (ReceiptClaim claim : stale) {
+        for (UUID id : staleIds) {
+            // Locked and re-checked: a friend may be accepting right now (see respondToAllocation).
+            ReceiptClaim claim = claimRepository.findByIdForUpdate(id).orElse(null);
+            if (claim == null || claim.getStatus() != ReceiptClaimStatus.PENDING_SPLIT_ACCEPTANCE) continue;
             for (ReceiptClaimAllocation a : claim.getAllocations()) {
                 if (a.getStatus() == AllocationStatus.PENDING) {
                     a.setStatus(AllocationStatus.EXPIRED);

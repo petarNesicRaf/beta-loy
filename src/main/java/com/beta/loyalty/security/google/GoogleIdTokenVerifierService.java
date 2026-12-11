@@ -39,7 +39,9 @@ public class GoogleIdTokenVerifierService {
             GoogleIdToken.Payload payload = idToken.getPayload();
 
             String subject = payload.getSubject();
-            String email = payload.getEmail(); // can be null depending on consent/scopes
+            // Only a verified address is trusted: an unverified one could be anyone's, and we
+            // store emails as unique (it would lock the real owner out of registering).
+            String email = Boolean.TRUE.equals(payload.getEmailVerified()) ? payload.getEmail() : null;
             String name = (String) payload.get("name");
 
             return new VerifiedOidcUser(subject, email, name);

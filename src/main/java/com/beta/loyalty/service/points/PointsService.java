@@ -101,24 +101,54 @@ public class PointsService {
         var locked = pointsAccountRepository.findForUpdate(customer.getId(), venue.getId());
         if (locked.isPresent()) return locked.get();
 
-        // Not found: create
-        try {
-            PointsAccount created = new PointsAccount();
-            created.setCustomer(customer);
-            created.setVenue(venue);
-            created.setCurrentBalance(0L);
+        // Not found: create. Insert-if-absent instead of save + catch: a unique violation would
+        // mark the whole transaction rollback-only (a 500 for a concurrent first earn).
+        pointsAccountRepository.insertIfAbsent(customer.getId(), venue.getId());
+        return pointsAccountRepository.findForUpdate(customer.getId(), venue.getId())
+                .orElseThrow(() -> new IllegalStateException("PointsAccount missing after insert"));
+    }
 
-            // save+flush to materialize row and enforce unique constraint now
-            pointsAccountRepository.saveAndFlush(created);
-
-            // Re-lock it (consistent path)
-            return pointsAccountRepository.findForUpdate(customer.getId(), venue.getId())
-                    .orElseThrow(() -> new IllegalStateException("PointsAccount created but not found"));
-        } catch (DataIntegrityViolationException e) {
-            // Another request created it between our read and insert
-            return pointsAccountRepository.findForUpdate(customer.getId(), venue.getId())
-                    .orElseThrow(() -> new IllegalStateException("PointsAccount exists but not found"));
+    /**
+     * Takes back a receipt credit (the receipt was voided). Idempotent: the reversal is keyed as
+     * (MANUAL_ADJUSTMENT, same sourceId, same customer). Never below zero: if the customer already
+     * spent the points, only what is left is taken. Returns how many points were taken back.
+     */
+    @Transactional
+    public long reverseEarn(PointsLedgerEntry credit) {
+        UUID customerId = credit.getCustomer().getId();
+        if (credit.getPointsDelta() <= 0
+                || ledgerRepository.existsBySourceTypeAndSourceIdAndCustomerId(
+                        LedgerSourceType.MANUAL_ADJUSTMENT, credit.getSourceId(), customerId)) {
+            return 0;
         }
+        PointsAccount account = pointsAccountRepository.findForUpdate(customerId, credit.getVenue().getId())
+                .orElseThrow(() -> new IllegalStateException("PointsAccount missing"));
+        long taken = Math.min(credit.getPointsDelta(), Math.max(account.getCurrentBalance(), 0));
+
+        PointsLedgerEntry entry = new PointsLedgerEntry();
+        entry.setPointsAccount(account);
+        entry.setCustomer(account.getCustomer());
+        entry.setVenue(account.getVenue());
+        entry.setType(LedgerType.ADJUST);
+        entry.setPointsDelta(-taken);
+        entry.setSourceType(LedgerSourceType.MANUAL_ADJUSTMENT);
+        entry.setSourceId(credit.getSourceId());
+        entry.setTenantId(credit.getTenantId());
+        ledgerRepository.save(entry);
+
+        account.setCurrentBalance(account.getCurrentBalance() - taken);
+        pointsAccountRepository.save(account);
+        return taken;
+    }
+
+    /**
+     * Locks the customer's points account at this venue for the rest of the transaction (the same
+     * lock the debit takes later, just earlier), so checks done before the debit - like the
+     * per-day reward limit - can't be passed by two approvals at once. No account: no-op.
+     */
+    @Transactional
+    public void lockAccount(UUID customerId, UUID venueId) {
+        pointsAccountRepository.findForUpdate(customerId, venueId);
     }
 
     //todo refactor metodu
@@ -128,13 +158,14 @@ public class PointsService {
         PointsAccount pa = pointsAccountRepository.findForUpdate(customerId, venueId)
                 .orElseThrow(() -> new IllegalStateException("PointsAccount missing"));
 
-        if (pa.getCurrentBalance() < pointsCost) {
-            throw new com.beta.loyalty.exception.ConflictException("Insufficient points");
-        }
-
+        // Already debited (a retry): nothing to do, whatever the balance is now.
         if (ledgerRepository.existsBySourceTypeAndSourceIdAndCustomerId(
                 LedgerSourceType.REDEMPTION_REQUEST, redemptionRequestId, customerId)) {
-            return; // already debited
+            return;
+        }
+
+        if (pa.getCurrentBalance() < pointsCost) {
+            throw new com.beta.loyalty.exception.ConflictException("Insufficient points");
         }
 
         PointsLedgerEntry entry = new PointsLedgerEntry();

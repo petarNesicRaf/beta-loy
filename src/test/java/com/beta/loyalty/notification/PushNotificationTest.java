@@ -49,6 +49,8 @@ class PushNotificationTest {
         DeviceTokenRepository repo = mock(DeviceTokenRepository.class);
         when(repo.findByToken(anyString())).thenAnswer(inv ->
                 devices.stream().filter(d -> d.getToken().equals(inv.getArgument(0))).findFirst());
+        when(repo.findByTokenForUpdate(anyString())).thenAnswer(inv ->
+                devices.stream().filter(d -> d.getToken().equals(inv.getArgument(0))).findFirst());
         when(repo.save(any())).thenAnswer(inv -> {
             DeviceToken d = inv.getArgument(0);
             if (!devices.contains(d)) devices.add(d);

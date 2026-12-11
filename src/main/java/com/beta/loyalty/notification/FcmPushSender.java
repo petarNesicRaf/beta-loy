@@ -26,9 +26,11 @@ public class FcmPushSender implements PushSender {
 
     private static final Logger log = LoggerFactory.getLogger(FcmPushSender.class);
 
-    // FCM's answer for a token that will never work again.
+    // FCM's answer for a token that will never work again. Not INVALID_ARGUMENT: FCM also returns
+    // it when the *message* is bad (e.g. too large), and then every recipient's token would be
+    // dropped. A genuinely malformed token is left to the stale-token cleanup instead.
     private static final Set<MessagingErrorCode> DEAD_TOKEN = Set.of(
-            MessagingErrorCode.UNREGISTERED, MessagingErrorCode.INVALID_ARGUMENT, MessagingErrorCode.SENDER_ID_MISMATCH);
+            MessagingErrorCode.UNREGISTERED, MessagingErrorCode.SENDER_ID_MISMATCH);
     private static final int MAX_TOKENS_PER_CALL = 500; // FCM multicast limit
 
     private final FirebaseMessaging messaging;

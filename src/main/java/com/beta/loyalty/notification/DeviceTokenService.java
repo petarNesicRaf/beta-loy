@@ -40,7 +40,8 @@ public class DeviceTokenService {
     @Transactional
     public void register(AuthPrincipal principal, String token, DevicePlatform platform) {
         Owner owner = ownerOf(principal);
-        DeviceToken d = deviceTokenRepository.findByToken(token).orElseGet(DeviceToken::new);
+        deviceTokenRepository.insertIfAbsent(token, platform.name());
+        DeviceToken d = deviceTokenRepository.findByTokenForUpdate(token).orElseGet(DeviceToken::new);
         d.setToken(token);
         d.setPlatform(platform);
         d.setCustomer(owner.customerId() == null ? null : customerRepository.getReferenceById(owner.customerId()));

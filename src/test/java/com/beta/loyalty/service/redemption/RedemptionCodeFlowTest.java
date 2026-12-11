@@ -132,6 +132,7 @@ class RedemptionCodeFlowTest {
         }).when(pointsService).debitForRedemption(any(), eq(customerId), any(), any(), anyLong());
 
         VenueStaffAssignmentRepository assignRepo = mock(VenueStaffAssignmentRepository.class);
+        when(assignRepo.isAssignedOrOwner(any(), any())).thenCallRealMethod();
         when(assignRepo.existsByStaffUserIdAndVenueIdAndActiveTrue(any(), any()))
                 .thenAnswer(inv -> assignments.contains(inv.getArgument(0) + "/" + inv.getArgument(1)));
 

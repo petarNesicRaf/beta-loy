@@ -30,8 +30,12 @@ public class StaffProfileService {
     public void changePassword(UUID staffUserId, ChangePasswordRequest req) {
         var staff = staffUserRepository.findById(staffUserId)
                 .orElseThrow(() -> new NotFoundException("Staff not found"));
+        if (staff.getPasswordHash() == null) {
+            throw new com.beta.loyalty.exception.ConflictException("This account signs in with Google/Apple - it has no password");
+        }
         if (!passwordEncoder.matches(req.currentPassword(), staff.getPasswordHash())) {
-            throw new UnauthorizedException("Current password is incorrect");
+            // 400, not 401: the apps read a 401 as "session expired" and log the user out.
+            throw new IllegalArgumentException("Current password is incorrect");
         }
         staff.setPasswordHash(passwordEncoder.encode(req.newPassword()));
         staffUserRepository.save(staff);

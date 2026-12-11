@@ -260,7 +260,7 @@ public class StaffJoinService {
         Optional<StaffUser> existing = staffUserRepository.findByTenant_IdAndCustomer_Id(venue.getTenant().getId(), customerId);
         if (existing.isEmpty() || existing.get().getStatus() != StaffStatus.ACTIVE) return;
         // An active owner has no venue assignment; approving a staff request must not demote them.
-        if (existing.get().getRoles().stream().anyMatch(role -> "OWNER".equals(role.getName()))) {
+        if (existing.get().getRoles().stream().anyMatch(role -> "OWNER".equalsIgnoreCase(role.getName()))) {
             throw new ConflictException(StaffJoinMessages.ALREADY_OWNER);
         }
         List<VenueStaffAssignment> active = assignmentRepository.findAllByStaffUserIdAndActiveTrue(existing.get().getId());

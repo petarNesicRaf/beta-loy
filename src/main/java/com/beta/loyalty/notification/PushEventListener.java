@@ -18,6 +18,12 @@ public class PushEventListener {
 
     private final PushNotificationService push;
     private final StaffUserRepository staffUserRepository;
+    private final com.beta.loyalty.security.ratelimit.RedisCounter counter;
+
+    // One friend-request push per sender->recipient pair per day: send/cancel (or re-send after a
+    // decline) in a loop must not turn into a stream of notifications. The request itself still
+    // works, it just shows up in the app without another push.
+    static final long FRIEND_PUSH_WINDOW_SECONDS = 24 * 3600;
 
     @Async("pushExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -34,6 +40,7 @@ public class PushEventListener {
     @Async("pushExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(PushEvents.FriendRequestReceived e) {
+        if (alreadyPushedToday("push:friend-req:" + e.senderId() + ":" + e.recipientId())) return;
         push.toCustomer(e.recipientId(), PushTexts.friendRequest(e));
     }
 
@@ -55,5 +62,13 @@ public class PushEventListener {
     public void on(PushEvents.StaffJoinRequested e) {
         PushMessage msg = PushTexts.staffJoinRequested(e);
         staffUserRepository.findActiveOwnerIds(e.tenantId()).forEach(ownerId -> push.toStaff(ownerId, msg));
+    }
+
+    private boolean alreadyPushedToday(String key) {
+        try {
+            return counter.increment(key, FRIEND_PUSH_WINDOW_SECONDS) > 1;
+        } catch (RuntimeException ex) {
+            return false; // Redis down: fail open, the push is still worth sending
+        }
     }
 }

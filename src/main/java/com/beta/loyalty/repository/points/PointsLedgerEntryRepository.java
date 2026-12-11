@@ -13,6 +13,10 @@ import java.util.UUID;
 public interface PointsLedgerEntryRepository extends JpaRepository<PointsLedgerEntry, UUID> {
     boolean existsBySourceTypeAndSourceIdAndCustomerId(LedgerSourceType sourceType, UUID sourceId, UUID customerId);
 
+    // Credits for one receipt: its claim id (individual) and its allocation ids (split shares).
+    java.util.List<PointsLedgerEntry> findAllBySourceTypeAndSourceIdIn(LedgerSourceType sourceType,
+                                                                      java.util.Collection<UUID> sourceIds);
+
     @Query("""
         select e from PointsLedgerEntry e
         where e.customer.id = :customerId

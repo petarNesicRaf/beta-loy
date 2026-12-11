@@ -68,6 +68,11 @@ public class VenueAnalyticsService {
     public RevenueSeriesResponse getRevenueSeries(UUID tenantId, UUID venueId, LocalDate from, LocalDate to, String granularity) {
         requireOwnedVenue(tenantId, venueId);
         validateRange(from, to);
+        // Validated up front, not only when there is a row to bucket.
+        if (granularity == null || !java.util.Set.of("day", "week", "month").contains(granularity.toLowerCase())) {
+            throw new IllegalArgumentException("granularity must be one of: day, week, month");
+        }
+        granularity = granularity.toLowerCase();
 
         List<VenueDailyStats> rows = dailyStatsRepository.findByVenueIdAndStatDateBetweenOrderByStatDateAsc(venueId, from, to);
 

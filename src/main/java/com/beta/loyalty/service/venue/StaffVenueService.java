@@ -125,7 +125,10 @@ public class StaffVenueService {
         return StaffVenueResponse.from(venue);
     }
 
-    @CacheEvict(value = "venues", allEntries = true)
+    // Also the rewards cache: customers' reward lists only show ACTIVE venues.
+    @org.springframework.cache.annotation.Caching(evict = {
+            @CacheEvict(value = "venues", allEntries = true),
+            @CacheEvict(value = "venue-rewards", allEntries = true)})
     @Transactional
     public StaffVenueResponse updateVenueStatus(UUID staffUserId, UUID tenantId, UUID id, UpdateVenueStatusRequest req) {
         Venue venue = findForTenant(tenantId, id);
@@ -180,7 +183,7 @@ public class StaffVenueService {
     }
 
     private void requireVenueAssignment(UUID staffUserId, UUID venueId) {
-        if (!staffAssignmentRepository.existsByStaffUserIdAndVenueIdAndActiveTrue(staffUserId, venueId)) {
+        if (!staffAssignmentRepository.isAssignedOrOwner(staffUserId, venueId)) {
             throw new ForbiddenException("Staff not assigned to this venue");
         }
     }

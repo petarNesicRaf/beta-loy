@@ -14,6 +14,16 @@ import java.util.UUID;
 
 public interface ReceiptClaimRepository extends JpaRepository<ReceiptClaim, UUID> {
     Optional<ReceiptClaim> findByReceipt_Id(UUID receiptId);
+
+    // Accepting a split share, the expiry sweep and voiding the receipt all lock the claim first,
+    // so they can't interleave (accept credited but marked expired, accept after void...).
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from ReceiptClaim c where c.id = :id")
+    Optional<ReceiptClaim> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("select c.id from ReceiptClaim c where c.status = :status and c.createdAt < :cutoff")
+    List<UUID> findIdsByStatusAndCreatedAtBefore(@Param("status") com.beta.loyalty.domain.enums.ReceiptClaimStatus status,
+                                                 @Param("cutoff") OffsetDateTime cutoff);
     boolean existsByReceipt_Id(UUID receiptId);
 
     // Split claims still waiting on friends' accept/decline that were created before the cutoff -

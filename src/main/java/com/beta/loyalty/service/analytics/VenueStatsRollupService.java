@@ -34,14 +34,24 @@ public class VenueStatsRollupService {
     @Value("${app.analytics.zone:Europe/Belgrade}")
     private String zoneId;
 
+    // Receipts may be claimed up to 72h after issue; split shares have their own TTL on top.
+    @Value("${app.analytics.rollup-recompute-days:7}")
+    private int recomputeDays = 7;
+
     // Single platform-wide business calendar (not per-venue timezone) - see exploration notes:
     // true per-venue-timezone day boundaries would be a materially bigger feature.
     @Scheduled(cron = "${app.analytics.rollup-cron:0 0 3 * * *}", zone = "${app.analytics.zone:Europe/Belgrade}")
     public void runNightly() {
+        // A receipt can be claimed days after it was issued (and a split finalizes later still),
+        // and days are bucketed by issue date - so the last few days are recomputed every night,
+        // not just yesterday. Each day is an idempotent upsert.
         LocalDate yesterday = LocalDate.now(zone()).minusDays(1);
-        log.info("Venue stats rollup: computing {}", yesterday);
-        computeAndUpsertDay(yesterday);
-        log.info("Venue stats rollup: finished {}", yesterday);
+        LocalDate from = yesterday.minusDays(recomputeDays - 1);
+        log.info("Venue stats rollup: computing {}..{}", from, yesterday);
+        for (LocalDate d = from; !d.isAfter(yesterday); d = d.plusDays(1)) {
+            computeAndUpsertDay(d);
+        }
+        log.info("Venue stats rollup: finished {}..{}", from, yesterday);
     }
 
     // Recomputes ONE day, across every venue, in two set-based UPSERT statements. Both run in

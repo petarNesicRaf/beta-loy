@@ -14,9 +14,17 @@ public record ReceiptResponse(
         BigDecimal amount,
         String currency,
         OffsetDateTime issuedAt,
-        ReceiptStatus status
+        ReceiptStatus status,
+        // Only on the void response: points taken back from customers, and points that could not
+        // be taken back because they had already been spent. null elsewhere.
+        Long pointsReversed,
+        Long pointsNotReversed
 ) {
     public static ReceiptResponse from(Receipt r) {
+        return voided(r, null, null);
+    }
+
+    public static ReceiptResponse voided(Receipt r, Long reversed, Long notReversed) {
         return new ReceiptResponse(
                 r.getId(),
                 r.getVenue().getId(),
@@ -24,7 +32,9 @@ public record ReceiptResponse(
                 r.getAmount(),
                 r.getCurrency(),
                 r.getIssuedAt(),
-                r.getStatus()
+                r.getStatus(),
+                reversed,
+                notReversed
         );
     }
 }

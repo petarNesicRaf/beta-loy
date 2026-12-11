@@ -27,4 +27,7 @@ public interface ReceiptClaimAllocationRepository extends JpaRepository<ReceiptC
         order by a.createdAt desc
     """)
     Page<ReceiptClaimAllocation> findPendingForRecipient(@Param("recipientId") UUID recipientId, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.Query("select a.receiptClaim.id from ReceiptClaimAllocation a where a.id = :id")
+    java.util.Optional<java.util.UUID> findClaimIdById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

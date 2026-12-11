@@ -54,6 +54,8 @@ public class AppleIdTokenVerifierService {
 
     private volatile Map<String, PublicKey> keys = Map.of();
     private volatile Instant keysFetchedAt = Instant.EPOCH;
+    // Last fetch attempt, successful or not: Apple being down must not cost every login a fetch.
+    private volatile Instant lastAttemptAt = Instant.EPOCH;
 
     @Autowired
     public AppleIdTokenVerifierService(AuthProperties props, RestClient.Builder builder) {
@@ -134,7 +136,8 @@ public class AppleIdTokenVerifierService {
     }
 
     private synchronized void refreshKeys(Instant now, boolean stale) {
-        if (!stale && keysFetchedAt.plus(MIN_REFRESH_INTERVAL).isAfter(now)) return;
+        if (lastAttemptAt.plus(MIN_REFRESH_INTERVAL).isAfter(now)) return;
+        lastAttemptAt = now;
         try {
             keys = Map.copyOf(keyLoader.get());
             keysFetchedAt = now;
